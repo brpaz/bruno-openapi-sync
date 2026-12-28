@@ -57,16 +57,16 @@
     "@commitlint/cli": "21.3.0",
     "@commitlint/config-conventional": "21.3.0",
     "@eslint/js": "10.0.1",
-    "@opencollection/types": "0.16.0",
+    "@opencollection/types": "0.16.1",
     "@types/node": "26.6.6",
-    "eslint": "10.16.0",
+    "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "globals": "17.15.0",
-    "lefthook": "2.3.2",
-    "prettier": "3.10.2",
-    "tsdown": "0.23.10",
+    "globals": "17.15.1",
+    "lefthook": "2.3.3",
+    "prettier": "3.10.3",
+    "tsdown": "0.23.12",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
   }
 }
