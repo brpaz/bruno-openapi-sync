@@ -35,4 +35,28 @@ describe("sync — hostile or unusual specs", () => {
       expect(await readdir(path.join(workDir, "nested"))).toEqual(["collection"]);
     },
   );
+
+  it("syncs a recursive request body schema, and re-syncs without a false change warning", async () => {
+    const spec = await writeSpec({
+      components: {
+        schemas: { Node: { type: "object", properties: { child: { $ref: "#/components/schemas/Node" } } } },
+      },
+      paths: {
+        "/n": {
+          post: {
+            operationId: "n",
+            requestBody: {
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Node" } } },
+            },
+          },
+        },
+      },
+    });
+    const collectionDir = path.join(workDir, "collection");
+
+    await sync(spec, collectionDir);
+    const { plan } = await sync(spec, collectionDir);
+
+    expect(plan.warnings).toEqual([]);
+  });
 });
