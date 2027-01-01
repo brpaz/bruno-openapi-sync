@@ -1,0 +1,26 @@
+name: Setup tools
+description: Install pnpm and Node, then the project dependencies
+
+inputs:
+  node-version:
+    description: Node version to use instead of the one in .node-version
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Reads the version from the packageManager field.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        node-version-file: ${{ inputs.node-version == '' && '.node-version' || '' }}
+        registry-url: https://registry.npmjs.org
+        # a release must not build from a cache that other runs can write
+        cache: ${{ github.event_name != 'release' && 'pnpm' || '' }} # zizmor: ignore[cache-poisoning]
+        package-manager-cache: false
+
+    - shell: bash
+      run: pnpm install --frozen-lockfile
