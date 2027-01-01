@@ -83,5 +83,5 @@ jobs:
         uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c # v7
         with:
           branch: ${{ github.event.release.target_commitish }}
-          commit_message: "chore(release): bump version to ${{ github.event.release.tag_name }}"
+          commit_message: "chore(release): [skip ci] bump version to ${{ github.event.release.tag_name }}"
           file_pattern: "CHANGELOG.md package.json"
