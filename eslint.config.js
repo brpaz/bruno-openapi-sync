@@ -5,7 +5,7 @@ import eslintConfigPrettier from "eslint-config-prettier";
 import globals from "globals";
 
 export default defineConfig(
-  globalIgnores(["dist/**"]),
+  globalIgnores(["dist/**", "reports/**", ".devenv*/**", ".direnv/**"]),
   js.configs.recommended,
   tseslint.configs.recommended,
   {

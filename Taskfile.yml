@@ -1,0 +1,58 @@
+version: "3"
+
+tasks:
+  default:
+    desc: List tasks
+    cmds:
+      - task --list
+
+  setup:
+    desc: Install dependencies
+    cmds:
+      - pnpm install
+
+  build:
+    desc: Build the package into ./dist
+    cmds:
+      - pnpm build
+
+  lint:
+    desc: Lint, format and type checks
+    cmds:
+      - pnpm lint
+      - pnpm format:check
+      - pnpm typecheck
+
+  lint:fix:
+    desc: Apply the automatic lint and format fixes
+    cmds:
+      - pnpm lint:fix
+      - pnpm format
+
+  lint:actions:
+    desc: Lint the GitHub Actions workflows
+    cmds:
+      - actionlint
+      - zizmor .github
+
+  test:
+    desc: Run the tests, reports in ./reports
+    cmds:
+      - pnpm test
+
+  test:watch:
+    desc: Run the tests on every change
+    cmds:
+      - pnpm test:watch
+
+  secrets:
+    desc: Scan the working tree for secrets
+    cmds:
+      - gitleaks dir . --redact
+
+  ci:
+    desc: The checks of the CI workflows
+    cmds:
+      - task: lint
+      - task: test
+      - task: build
