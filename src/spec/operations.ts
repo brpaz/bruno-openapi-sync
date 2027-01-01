@@ -10,6 +10,9 @@ export interface OperationParam {
   location: ParamLocation;
   required: boolean;
   description?: string;
+  schema?: unknown;
+  example?: unknown;
+  examples?: unknown;
 }
 
 export interface ResolvedSecurityScheme {
@@ -18,6 +21,13 @@ export interface ResolvedSecurityScheme {
   paramName?: string;
   /** apiKey: header|query. http: the auth scheme (bearer/basic/...). */
   location?: string;
+}
+
+export interface OperationResponse {
+  /** A status code, a range such as `2XX`, or `default`. */
+  status: string;
+  contentType: string;
+  mediaType: unknown;
 }
 
 export interface Operation {
@@ -31,6 +41,10 @@ export interface Operation {
   headers: OperationParam[];
   requestBodyContentType?: string;
   requestBodySchema?: unknown;
+  /** The request body's media type object, for the examples it declares next to the schema. */
+  requestBodyMediaType?: unknown;
+  /** One entry per response and content type. */
+  responses: OperationResponse[];
   securityScheme?: ResolvedSecurityScheme;
 }
 
@@ -78,6 +92,9 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
           location: param.in as ParamLocation,
           required: Boolean(param.required),
           ...(param.description ? { description: param.description } : {}),
+          ...(param.schema ? { schema: param.schema } : {}),
+          ...("example" in param ? { example: param.example } : {}),
+          ...(param.examples ? { examples: param.examples } : {}),
         };
         if (param.in === "header") headers.push(entry);
         else if (param.in === "query" || param.in === "path") params.push(entry);
@@ -85,8 +102,15 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
 
       const content = op.requestBody && "content" in op.requestBody ? op.requestBody.content : undefined;
       const requestBodyContentType = content ? Object.keys(content)[0] : undefined;
-      const requestBodySchema =
-        requestBodyContentType && content ? content[requestBodyContentType]?.schema : undefined;
+      const requestBodyMediaType =
+        requestBodyContentType && content ? content[requestBodyContentType] : undefined;
+      const requestBodySchema = requestBodyMediaType?.schema;
+
+      const responses = Object.entries(op.responses ?? {}).flatMap(([status, response]) =>
+        Object.entries((response as OpenAPIV3.ResponseObject).content ?? {}).map(
+          ([contentType, mediaType]) => ({ status, contentType, mediaType }),
+        ),
+      );
 
       operations.push({
         operationId: op.operationId,
@@ -97,8 +121,10 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         ...(op.description ? { description: op.description } : {}),
         params,
         headers,
+        responses,
         ...(requestBodyContentType ? { requestBodyContentType } : {}),
         ...(requestBodySchema ? { requestBodySchema } : {}),
+        ...(requestBodyMediaType ? { requestBodyMediaType } : {}),
         ...(resolveSecurityScheme(op.security ?? document.security, securitySchemes)
           ? { securityScheme: resolveSecurityScheme(op.security ?? document.security, securitySchemes) }
           : {}),

@@ -119,7 +119,7 @@ warning: Kept orphaned request at Health check.yml (operation "getHealth" is no 
 
 Every request/environment file is split into three kinds of field:
 
-- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, and per-entry-matched `http.params`/`http.headers`. Always overwritten from the spec on every sync, except that a param or header keeps your value and `disabled` flag.
+- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, per-entry-matched `http.params`/`http.headers`, and response `examples` matched by name. Always overwritten from the spec on every sync, except that a param or header keeps your value and `disabled` flag.
 - **Seeded** — `http.auth`, `http.body`, `info.seq`, and environment files. Given a best-effort default the first time a request is created, then left alone on every later sync — even if you edit them, even if the spec changes.
 - **User-owned** — everything else: `runtime` scripts, `settings`, custom headers/params you added by hand, any extra key you add to the file. Never touched.
 

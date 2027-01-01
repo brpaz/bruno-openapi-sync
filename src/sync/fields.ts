@@ -1,7 +1,15 @@
 import type { Operation, OperationParam, ResolvedSecurityScheme } from "../spec/operations.js";
 import { toBrunoUrl } from "../collection/naming.js";
-import { exampleFromSchema } from "./example-body.js";
-import type { Auth, HttpRequest, HttpRequestHeader, HttpRequestParam, RawBody } from "../collection/types.js";
+import { declaredExample, exampleFromSchema, propertiesOfSchema, toBodyText } from "./example-body.js";
+import { responseExamples } from "./response-examples.js";
+import type {
+  Auth,
+  HttpRequest,
+  HttpRequestBody,
+  HttpRequestExample,
+  HttpRequestHeader,
+  HttpRequestParam,
+} from "../collection/types.js";
 
 export type SyncMode = "normal" | "overwrite";
 
@@ -39,6 +47,9 @@ function createRequest(op: Operation, seq: number): HttpRequest {
       ...(body ? { body } : {}),
     },
   };
+
+  const examples = responseExamples(op);
+  if (examples.length > 0) request.examples = examples;
 
   if (op.description) request.docs = op.description;
   return request;
@@ -91,7 +102,13 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
     else delete http.body;
   }
 
-  return { ...existing, info, http };
+  const examples =
+    mode === "overwrite" ? responseExamples(op) : reconcileExamples(existing.examples, responseExamples(op));
+
+  const request: HttpRequest = { ...existing, info, http };
+  if (examples.length > 0) request.examples = examples;
+  else delete request.examples;
+  return request;
 }
 
 /**
@@ -128,10 +145,24 @@ function reconcileEntries<T extends { name: string; value: string; description?:
   return result;
 }
 
+/** The spec owns the examples bearing its names. Any other was saved by the user. */
+function reconcileExamples(
+  existing: HttpRequestExample[] | undefined,
+  generated: HttpRequestExample[],
+): HttpRequestExample[] {
+  const byName = new Map(generated.map((example) => [example.name, example]));
+  const existingNames = new Set((existing ?? []).map((example) => example.name));
+
+  return [
+    ...(existing ?? []).map((example) => byName.get(example.name) ?? example),
+    ...generated.filter((example) => !existingNames.has(example.name)),
+  ];
+}
+
 function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
   return {
     name: param.name,
-    value: "",
+    value: seedParamValue(param),
     type: param.location === "path" ? "path" : "query",
     ...(param.description ? { description: param.description } : {}),
   };
@@ -140,9 +171,15 @@ function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
 function toHeaderEntry(param: Operation["params"][number]): HttpRequestHeader {
   return {
     name: param.name,
-    value: "",
+    value: seedParamValue(param),
     ...(param.description ? { description: param.description } : {}),
   };
+}
+
+/** Only a declared value is used: a type placeholder would be sent as a real one. */
+function seedParamValue(param: OperationParam): string {
+  const schema = param.schema as { items?: unknown } | undefined;
+  return toFieldValue(declaredExample(param) ?? declaredExample(schema) ?? declaredExample(schema?.items));
 }
 
 /** Best-effort `http.auth` default from the operation's security scheme (seeded once). */
@@ -172,12 +209,65 @@ function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined 
 }
 
 const JSON_CONTENT_TYPE = /json/i;
+const URLENCODED_CONTENT_TYPE = /^application\/x-www-form-urlencoded/i;
+const MULTIPART_CONTENT_TYPE = /^multipart\/form-data/i;
 
-/** Best-effort example `http.body` from the request schema (seeded once, JSON bodies only). */
-function seedBody(op: Operation): RawBody | undefined {
-  if (!op.requestBodySchema || !op.requestBodyContentType) return undefined;
-  if (!JSON_CONTENT_TYPE.test(op.requestBodyContentType)) return undefined;
+/** Best-effort example `http.body` from the request's examples or schema (seeded once). */
+function seedBody(op: Operation): HttpRequestBody | undefined {
+  const { requestBodySchema: schema, requestBodyContentType: contentType } = op;
+  if (!contentType) return undefined;
+  const example = declaredExample(op.requestBodyMediaType);
+  if (!schema && example === undefined) return undefined;
 
-  const example = exampleFromSchema(op.requestBodySchema);
-  return { type: "json", data: JSON.stringify(example, null, 2) };
+  if (JSON_CONTENT_TYPE.test(contentType)) {
+    return { type: "json", data: toBodyText(example === undefined ? exampleFromSchema(schema) : example) };
+  }
+
+  const values = (example ?? declaredExample(schema) ?? {}) as Record<string, unknown>;
+  const properties = propertiesOfSchema(schema);
+  const fields = Object.keys({ ...properties, ...values }).map((name) => {
+    const property = properties[name] ?? {};
+    const { description } = property as { description?: string };
+    const value = toFieldValue(name in values ? values[name] : exampleFromSchema(property));
+    return { name, property, value, ...(description ? { description } : {}) };
+  });
+  if (fields.length === 0) return undefined;
+
+  if (URLENCODED_CONTENT_TYPE.test(contentType)) {
+    return {
+      type: "form-urlencoded",
+      data: fields.map(({ name, value, description }) => ({
+        name,
+        value,
+        ...(description ? { description } : {}),
+      })),
+    };
+  }
+
+  if (MULTIPART_CONTENT_TYPE.test(contentType)) {
+    return {
+      type: "multipart-form",
+      data: fields.map(({ property, name, value, ...rest }) =>
+        isFileSchema(property)
+          ? { name, type: "file" as const, value: [], ...rest }
+          : { name, type: "text" as const, value, ...rest },
+      ),
+    };
+  }
+
+  return undefined;
+}
+
+/** A param or form field is a string, and an array one is filled with a single item. */
+function toFieldValue(example: unknown): string {
+  const value: unknown = Array.isArray(example) ? example[0] : example;
+  if (value === null || value === undefined) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+/** OpenAPI 3.0 marks a file with `format: binary`, 3.1 with `contentMediaType`. */
+function isFileSchema(schema: unknown): boolean {
+  const s = schema as { type?: unknown; format?: unknown; contentMediaType?: unknown; items?: unknown };
+  if (s.type === "array") return isFileSchema(s.items ?? {});
+  return s.format === "binary" || s.contentMediaType === "application/octet-stream";
 }
