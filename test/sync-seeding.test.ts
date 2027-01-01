@@ -1,0 +1,62 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { dump, load } from "js-yaml";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { sync } from "../src/index.js";
+import type { HttpRequest, RawBody } from "../src/collection/types.js";
+
+let workDir: string;
+let collectionDir: string;
+
+beforeEach(async () => {
+  workDir = await mkdtemp(path.join(tmpdir(), "bruno-openapi-sync-"));
+  collectionDir = path.join(workDir, "collection");
+});
+
+afterEach(async () => {
+  await rm(workDir, { recursive: true, force: true });
+});
+
+async function writeSpec(spec: Record<string, unknown>): Promise<string> {
+  const specPath = path.join(workDir, "spec.yaml");
+  await writeFile(specPath, dump({ openapi: "3.0.3", info: { title: "T", version: "1" }, ...spec }), "utf8");
+  return specPath;
+}
+
+async function readYaml<T>(...segments: string[]): Promise<T> {
+  return load(await readFile(path.join(collectionDir, ...segments), "utf8")) as T;
+}
+
+function jsonBody(schema: unknown): Record<string, unknown> {
+  return {
+    paths: {
+      "/n": {
+        post: { operationId: "n", requestBody: { content: { "application/json": { schema } } } },
+      },
+    },
+  };
+}
+
+describe("sync — seeding from the spec", () => {
+  it.each<[string, unknown, unknown]>([
+    [
+      "allOf",
+      {
+        allOf: [
+          { type: "object", properties: { a: { type: "string" } } },
+          { properties: { b: { type: "integer" } } },
+        ],
+        properties: { c: { type: "boolean" } },
+      },
+      { a: "", b: 0, c: false },
+    ],
+    ["oneOf", { oneOf: [{ type: "object", properties: { a: { type: "string" } } }] }, { a: "" }],
+    ["anyOf", { anyOf: [{ type: "integer" }, { type: "string" }] }, 0],
+  ])("builds an example body from a %s schema", async (_, schema, expected) => {
+    await sync(await writeSpec(jsonBody(schema)), collectionDir);
+
+    const request = await readYaml<HttpRequest>("n.yml");
+    expect(JSON.parse((request.http?.body as RawBody).data)).toEqual(expected);
+  });
+});

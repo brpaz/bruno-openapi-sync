@@ -7,6 +7,14 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
   if ("default" in s) return s.default;
   if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
 
+  if (Array.isArray(s.allOf)) {
+    const { allOf, ...own } = s;
+    const parts = [...allOf, own].map((part) => exampleFromSchema(part, depth + 1)).filter((v) => v !== null);
+    return parts.every(isPlainObject) && parts.length > 0 ? Object.assign({}, ...parts) : (parts[0] ?? null);
+  }
+  const variants = s.oneOf ?? s.anyOf;
+  if (Array.isArray(variants) && variants.length > 0) return exampleFromSchema(variants[0], depth + 1);
+
   switch (s.type) {
     case "object": {
       const result: Record<string, unknown> = {};
@@ -28,4 +36,8 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
     default:
       return s.properties ? exampleFromSchema({ ...s, type: "object" }, depth) : null;
   }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
