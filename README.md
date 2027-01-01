@@ -1,5 +1,12 @@
 # bruno-openapi-sync
 
+[![CI](https://img.shields.io/github/actions/workflow/status/brpaz/bruno-openapi-sync/ci.yml?branch=main&label=CI&logo=github&style=for-the-badge)](https://github.com/brpaz/bruno-openapi-sync/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@brpaz/bruno-openapi-sync?logo=npm&style=for-the-badge)](https://www.npmjs.com/package/@brpaz/bruno-openapi-sync)
+[![Node](https://img.shields.io/node/v/@brpaz/bruno-openapi-sync?logo=nodedotjs&logoColor=white&style=for-the-badge)](https://nodejs.org/)
+[![Release](https://img.shields.io/github/v/release/brpaz/bruno-openapi-sync?style=for-the-badge)](https://github.com/brpaz/bruno-openapi-sync/releases/latest)
+[![License](https://img.shields.io/github/license/brpaz/bruno-openapi-sync?style=for-the-badge)](./LICENSE)
+[![Built with Claude](https://img.shields.io/badge/Built_with-Claude-D97757?logo=claude&logoColor=white&style=for-the-badge)](https://claude.com/claude-code)
+
 > Sync an OpenAPI spec into a [Bruno](https://www.usebruno.com/) collection (OpenCollection YAML) while keeping manual changes like variables or scripts.
 
 ## Motivation
