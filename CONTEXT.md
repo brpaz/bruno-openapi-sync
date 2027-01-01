@@ -45,7 +45,7 @@ _Avoid_: Tag mapping, category
 _Avoid_: Endpoint URL, request URL
 
 **Param/header entry**:
-An entry in `http.params` or `http.headers`. Matched to the spec by name in normal sync mode: a name present in the spec gets its value/required/type regenerated; a name absent from the spec (user-added, e.g. a debug header) is left untouched; a spec entry missing from the file is appended. Overwrite mode replaces the whole array from the spec instead.
+An entry in `http.params` or `http.headers`. Matched to the spec by name in normal sync mode: a name present in the spec gets its type and description regenerated, while its value and any other key (such as `disabled`) are kept; a name absent from the spec (user-added, e.g. a debug header) is left untouched; a spec entry missing from the file is appended. Overwrite mode replaces the whole array from the spec instead.
 _Avoid_: Header field, param field
 
 **Seeded field**:
