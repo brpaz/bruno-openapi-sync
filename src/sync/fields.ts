@@ -1,6 +1,6 @@
 import type { Operation, OperationParam, ResolvedSecurityScheme } from "../spec/operations.js";
 import { toBrunoUrl } from "../collection/naming.js";
-import { exampleFromSchema, propertiesOfSchema } from "./example-body.js";
+import { declaredExample, exampleFromSchema, propertiesOfSchema } from "./example-body.js";
 import type {
   Auth,
   HttpRequest,
@@ -137,7 +137,7 @@ function reconcileEntries<T extends { name: string; value: string; description?:
 function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
   return {
     name: param.name,
-    value: "",
+    value: seedParamValue(param),
     type: param.location === "path" ? "path" : "query",
     ...(param.description ? { description: param.description } : {}),
   };
@@ -146,9 +146,15 @@ function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
 function toHeaderEntry(param: Operation["params"][number]): HttpRequestHeader {
   return {
     name: param.name,
-    value: "",
+    value: seedParamValue(param),
     ...(param.description ? { description: param.description } : {}),
   };
+}
+
+/** Only a declared value is used: a type placeholder would be sent as a real one. */
+function seedParamValue(param: OperationParam): string {
+  const schema = param.schema as { items?: unknown } | undefined;
+  return toFieldValue(declaredExample(param) ?? declaredExample(schema) ?? declaredExample(schema?.items));
 }
 
 /** Best-effort `http.auth` default from the operation's security scheme (seeded once). */
@@ -181,35 +187,45 @@ const JSON_CONTENT_TYPE = /json/i;
 const URLENCODED_CONTENT_TYPE = /^application\/x-www-form-urlencoded/i;
 const MULTIPART_CONTENT_TYPE = /^multipart\/form-data/i;
 
-/** Best-effort example `http.body` from the request schema (seeded once). */
+/** Best-effort example `http.body` from the request's examples or schema (seeded once). */
 function seedBody(op: Operation): HttpRequestBody | undefined {
   const { requestBodySchema: schema, requestBodyContentType: contentType } = op;
-  if (!schema || !contentType) return undefined;
+  if (!contentType) return undefined;
+  const example = declaredExample(op.requestBodyMediaType);
+  if (!schema && example === undefined) return undefined;
 
   if (JSON_CONTENT_TYPE.test(contentType)) {
-    return { type: "json", data: JSON.stringify(exampleFromSchema(schema), null, 2) };
+    return { type: "json", data: toJsonText(example === undefined ? exampleFromSchema(schema) : example) };
   }
 
-  const fields = Object.entries(propertiesOfSchema(schema)).map(([name, property]) => {
+  const values = (example ?? declaredExample(schema) ?? {}) as Record<string, unknown>;
+  const properties = propertiesOfSchema(schema);
+  const fields = Object.keys({ ...properties, ...values }).map((name) => {
+    const property = properties[name] ?? {};
     const { description } = property as { description?: string };
-    return { name, property, ...(description ? { description } : {}) };
+    const value = toFieldValue(name in values ? values[name] : exampleFromSchema(property));
+    return { name, property, value, ...(description ? { description } : {}) };
   });
   if (fields.length === 0) return undefined;
 
   if (URLENCODED_CONTENT_TYPE.test(contentType)) {
     return {
       type: "form-urlencoded",
-      data: fields.map(({ property, name, ...rest }) => ({ name, value: toFormValue(property), ...rest })),
+      data: fields.map(({ name, value, description }) => ({
+        name,
+        value,
+        ...(description ? { description } : {}),
+      })),
     };
   }
 
   if (MULTIPART_CONTENT_TYPE.test(contentType)) {
     return {
       type: "multipart-form",
-      data: fields.map(({ property, name, ...rest }) =>
+      data: fields.map(({ property, name, value, ...rest }) =>
         isFileSchema(property)
           ? { name, type: "file" as const, value: [], ...rest }
-          : { name, type: "text" as const, value: toFormValue(property), ...rest },
+          : { name, type: "text" as const, value, ...rest },
       ),
     };
   }
@@ -217,9 +233,21 @@ function seedBody(op: Operation): HttpRequestBody | undefined {
   return undefined;
 }
 
-/** A form field is a string, and an array one is filled with a single item. */
-function toFormValue(schema: unknown): string {
-  const example = exampleFromSchema(schema);
+/** An example given as a string of JSON is already the body text. */
+function toJsonText(example: unknown): string {
+  if (typeof example === "string") {
+    try {
+      JSON.parse(example);
+      return example;
+    } catch {
+      // not JSON: the string itself is the value
+    }
+  }
+  return JSON.stringify(example, null, 2);
+}
+
+/** A param or form field is a string, and an array one is filled with a single item. */
+function toFieldValue(example: unknown): string {
   const value: unknown = Array.isArray(example) ? example[0] : example;
   if (value === null || value === undefined) return "";
   return typeof value === "object" ? JSON.stringify(value) : String(value);

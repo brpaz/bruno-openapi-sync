@@ -3,9 +3,8 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
   if (!schema || typeof schema !== "object" || depth > 6) return null;
   const s = schema as Record<string, unknown>;
 
-  if ("example" in s) return s.example;
-  if ("default" in s) return s.default;
-  if (Array.isArray(s.enum) && s.enum.length > 0) return s.enum[0];
+  const declared = declaredExample(s);
+  if (declared !== undefined) return declared;
 
   if (Array.isArray(s.allOf)) {
     const { allOf, ...own } = s;
@@ -36,6 +35,25 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
     default:
       return s.properties ? exampleFromSchema({ ...s, type: "object" }, depth) : null;
   }
+}
+
+/**
+ * The value a schema, parameter or media type declares for itself, if any. `examples` is a
+ * list on a 3.1 schema, and a map of Example Objects on a parameter or media type.
+ */
+export function declaredExample(source: unknown): unknown {
+  if (!isPlainObject(source)) return undefined;
+  if ("example" in source) return source.example;
+
+  const { examples } = source;
+  if (Array.isArray(examples) && examples.length > 0) return examples[0];
+  if (isPlainObject(examples)) {
+    const named = Object.values(examples).find((e) => isPlainObject(e) && "value" in e);
+    if (isPlainObject(named)) return named.value;
+  }
+
+  if ("default" in source) return source.default;
+  return Array.isArray(source.enum) ? source.enum[0] : undefined;
 }
 
 /** The properties of an object schema, including those its composed schemas declare. */

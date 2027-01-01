@@ -10,6 +10,9 @@ export interface OperationParam {
   location: ParamLocation;
   required: boolean;
   description?: string;
+  schema?: unknown;
+  example?: unknown;
+  examples?: unknown;
 }
 
 export interface ResolvedSecurityScheme {
@@ -31,6 +34,8 @@ export interface Operation {
   headers: OperationParam[];
   requestBodyContentType?: string;
   requestBodySchema?: unknown;
+  /** The request body's media type object, for the examples it declares next to the schema. */
+  requestBodyMediaType?: unknown;
   securityScheme?: ResolvedSecurityScheme;
 }
 
@@ -78,6 +83,9 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
           location: param.in as ParamLocation,
           required: Boolean(param.required),
           ...(param.description ? { description: param.description } : {}),
+          ...(param.schema ? { schema: param.schema } : {}),
+          ...("example" in param ? { example: param.example } : {}),
+          ...(param.examples ? { examples: param.examples } : {}),
         };
         if (param.in === "header") headers.push(entry);
         else if (param.in === "query" || param.in === "path") params.push(entry);
@@ -85,8 +93,9 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
 
       const content = op.requestBody && "content" in op.requestBody ? op.requestBody.content : undefined;
       const requestBodyContentType = content ? Object.keys(content)[0] : undefined;
-      const requestBodySchema =
-        requestBodyContentType && content ? content[requestBodyContentType]?.schema : undefined;
+      const requestBodyMediaType =
+        requestBodyContentType && content ? content[requestBodyContentType] : undefined;
+      const requestBodySchema = requestBodyMediaType?.schema;
 
       operations.push({
         operationId: op.operationId,
@@ -99,6 +108,7 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         headers,
         ...(requestBodyContentType ? { requestBodyContentType } : {}),
         ...(requestBodySchema ? { requestBodySchema } : {}),
+        ...(requestBodyMediaType ? { requestBodyMediaType } : {}),
         ...(resolveSecurityScheme(op.security ?? document.security, securitySchemes)
           ? { securityScheme: resolveSecurityScheme(op.security ?? document.security, securitySchemes) }
           : {}),

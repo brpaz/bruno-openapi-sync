@@ -144,4 +144,79 @@ describe("sync — seeding from the spec", () => {
 
     expect((await readYaml<HttpRequest>("n.yml")).http?.body).toEqual({ type, data });
   });
+
+  it("seeds param and header values from declared examples, defaults and enums", async () => {
+    const parameter = (name: string, extra: object, where = "query") => ({ name, in: where, ...extra });
+    const spec = await writeSpec({
+      paths: {
+        "/n": {
+          get: {
+            operationId: "n",
+            parameters: [
+              parameter("own", { example: "a", schema: { type: "string", default: "ignored" } }),
+              parameter("named", { examples: { first: { value: 7 } }, schema: { type: "integer" } }),
+              parameter("schema", { schema: { type: "string", examples: ["b"] } }),
+              parameter("default", { schema: { type: "boolean", default: false } }),
+              parameter("items", { schema: { type: "array", items: { type: "string", enum: ["c", "d"] } } }),
+              parameter("none", { schema: { type: "string" } }),
+              parameter("X-Tenant", { example: "acme" }, "header"),
+            ],
+          },
+        },
+      },
+    });
+
+    await sync(spec, collectionDir);
+
+    const request = await readYaml<HttpRequest>("n.yml");
+    expect(request.http?.params?.map((p) => p.value)).toEqual(["a", "7", "b", "false", "c", ""]);
+    expect(request.http?.headers?.map((h) => h.value)).toEqual(["acme"]);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["example", { example: { a: "from media" } }],
+    ["examples", { examples: { first: { value: { a: "from media" } } } }],
+    ["JSON string example", { example: '{"a":"from media"}' }],
+    ["3.1 schema examples array", { schema: { type: "object", examples: [{ a: "from media" }] } }],
+  ])("seeds a JSON body from a media type %s", async (_, media) => {
+    const spec = await writeSpec({
+      paths: {
+        "/n": {
+          post: {
+            operationId: "n",
+            requestBody: {
+              content: {
+                "application/json": {
+                  schema: { type: "object", properties: { a: { type: "string" } } },
+                  ...media,
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    await sync(spec, collectionDir);
+
+    const request = await readYaml<HttpRequest>("n.yml");
+    expect(JSON.parse((request.http?.body as RawBody).data)).toEqual({ a: "from media" });
+  });
+
+  it("fills form fields from a media type example, with or without a schema", async () => {
+    const content = { "application/x-www-form-urlencoded": { example: { a: "x", b: 2 } } };
+    const spec = await writeSpec({
+      paths: { "/n": { post: { operationId: "n", requestBody: { content } } } },
+    });
+
+    await sync(spec, collectionDir);
+
+    expect((await readYaml<HttpRequest>("n.yml")).http?.body).toEqual({
+      type: "form-urlencoded",
+      data: [
+        { name: "a", value: "x" },
+        { name: "b", value: "2" },
+      ],
+    });
+  });
 });
