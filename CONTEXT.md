@@ -48,6 +48,10 @@ _Avoid_: Endpoint URL, request URL
 An entry in `http.params` or `http.headers`. Matched to the spec by name in normal sync mode: a name present in the spec gets its type and description regenerated, while its value and any other key (such as `disabled`) are kept; a name absent from the spec (user-added, e.g. a debug header) is left untouched; a spec entry missing from the file is appended, with its value seeded from the example, default or enum the spec declares. Overwrite mode replaces the whole array from the spec instead.
 _Avoid_: Header field, param field
 
+**Response example**:
+An entry in a request's `examples`, generated for each response the spec declares an example for, and matched by name (such as `200 OK`). The spec owns the entries bearing its names; one saved under any other name is left untouched. Overwrite mode replaces the whole list.
+_Avoid_: Mock, sample response
+
 **Seeded field**:
 A field that is user-owned like any other (sync never overwrites it on later runs) but gets a best-effort default written once, at file creation, derived from the spec. `http.auth` is the canonical example — seeded from the operation's security scheme on first creation, then permanently hands-off. Environment files (`environments/*.yml`) follow the same rule at the file level: generated once from the spec's `servers` array only if `environments/` is empty on first sync, never touched again. Request body (`http.body`) is also seeded: generated from the spec's examples, or else the operation's schema, on file creation, then fully user-owned in normal mode — a later spec schema change only triggers a CLI warning, it doesn't touch the file. `--overwrite` regenerates it. `info.seq` (Bruno's manual UI ordering number) is seeded too: assigned once on creation (next available slot), never recomputed in normal mode — new operations append at the end of the current order rather than being spliced into spec position.
 _Avoid_: Default field, initial field

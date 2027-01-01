@@ -72,6 +72,19 @@ export function propertiesOfSchema(schema: unknown, depth = 0): Record<string, u
   );
 }
 
+/** A string of JSON is already the body text. Anything else is serialized. */
+export function toBodyText(example: unknown): string {
+  if (typeof example === "string") {
+    try {
+      JSON.parse(example);
+      return example;
+    } catch {
+      // not JSON: the string itself is the value
+    }
+  }
+  return JSON.stringify(example, null, 2);
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -1,10 +1,12 @@
 import type { Operation, OperationParam, ResolvedSecurityScheme } from "../spec/operations.js";
 import { toBrunoUrl } from "../collection/naming.js";
-import { declaredExample, exampleFromSchema, propertiesOfSchema } from "./example-body.js";
+import { declaredExample, exampleFromSchema, propertiesOfSchema, toBodyText } from "./example-body.js";
+import { responseExamples } from "./response-examples.js";
 import type {
   Auth,
   HttpRequest,
   HttpRequestBody,
+  HttpRequestExample,
   HttpRequestHeader,
   HttpRequestParam,
 } from "../collection/types.js";
@@ -45,6 +47,9 @@ function createRequest(op: Operation, seq: number): HttpRequest {
       ...(body ? { body } : {}),
     },
   };
+
+  const examples = responseExamples(op);
+  if (examples.length > 0) request.examples = examples;
 
   if (op.description) request.docs = op.description;
   return request;
@@ -97,7 +102,13 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
     else delete http.body;
   }
 
-  return { ...existing, info, http };
+  const examples =
+    mode === "overwrite" ? responseExamples(op) : reconcileExamples(existing.examples, responseExamples(op));
+
+  const request: HttpRequest = { ...existing, info, http };
+  if (examples.length > 0) request.examples = examples;
+  else delete request.examples;
+  return request;
 }
 
 /**
@@ -132,6 +143,20 @@ function reconcileEntries<T extends { name: string; value: string; description?:
   }
 
   return result;
+}
+
+/** The spec owns the examples bearing its names. Any other was saved by the user. */
+function reconcileExamples(
+  existing: HttpRequestExample[] | undefined,
+  generated: HttpRequestExample[],
+): HttpRequestExample[] {
+  const byName = new Map(generated.map((example) => [example.name, example]));
+  const existingNames = new Set((existing ?? []).map((example) => example.name));
+
+  return [
+    ...(existing ?? []).map((example) => byName.get(example.name) ?? example),
+    ...generated.filter((example) => !existingNames.has(example.name)),
+  ];
 }
 
 function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
@@ -195,7 +220,7 @@ function seedBody(op: Operation): HttpRequestBody | undefined {
   if (!schema && example === undefined) return undefined;
 
   if (JSON_CONTENT_TYPE.test(contentType)) {
-    return { type: "json", data: toJsonText(example === undefined ? exampleFromSchema(schema) : example) };
+    return { type: "json", data: toBodyText(example === undefined ? exampleFromSchema(schema) : example) };
   }
 
   const values = (example ?? declaredExample(schema) ?? {}) as Record<string, unknown>;
@@ -231,19 +256,6 @@ function seedBody(op: Operation): HttpRequestBody | undefined {
   }
 
   return undefined;
-}
-
-/** An example given as a string of JSON is already the body text. */
-function toJsonText(example: unknown): string {
-  if (typeof example === "string") {
-    try {
-      JSON.parse(example);
-      return example;
-    } catch {
-      // not JSON: the string itself is the value
-    }
-  }
-  return JSON.stringify(example, null, 2);
 }
 
 /** A param or form field is a string, and an array one is filled with a single item. */

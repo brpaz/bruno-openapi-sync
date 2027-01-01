@@ -23,6 +23,13 @@ export interface ResolvedSecurityScheme {
   location?: string;
 }
 
+export interface OperationResponse {
+  /** A status code, a range such as `2XX`, or `default`. */
+  status: string;
+  contentType: string;
+  mediaType: unknown;
+}
+
 export interface Operation {
   operationId: string;
   method: string;
@@ -36,6 +43,8 @@ export interface Operation {
   requestBodySchema?: unknown;
   /** The request body's media type object, for the examples it declares next to the schema. */
   requestBodyMediaType?: unknown;
+  /** One entry per response and content type. */
+  responses: OperationResponse[];
   securityScheme?: ResolvedSecurityScheme;
 }
 
@@ -97,6 +106,12 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         requestBodyContentType && content ? content[requestBodyContentType] : undefined;
       const requestBodySchema = requestBodyMediaType?.schema;
 
+      const responses = Object.entries(op.responses ?? {}).flatMap(([status, response]) =>
+        Object.entries((response as OpenAPIV3.ResponseObject).content ?? {}).map(
+          ([contentType, mediaType]) => ({ status, contentType, mediaType }),
+        ),
+      );
+
       operations.push({
         operationId: op.operationId,
         method: method.toUpperCase(),
@@ -106,6 +121,7 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         ...(op.description ? { description: op.description } : {}),
         params,
         headers,
+        responses,
         ...(requestBodyContentType ? { requestBodyContentType } : {}),
         ...(requestBodySchema ? { requestBodySchema } : {}),
         ...(requestBodyMediaType ? { requestBodyMediaType } : {}),
