@@ -9,6 +9,16 @@ pre-commit:
       glob: "*.{js,ts,mjs,cjs,json,md,yml,yaml}"
       run: pnpm exec prettier --write {staged_files}
       stage_fixed: true
+    secrets:
+      run: gitleaks git --pre-commit --staged --redact --no-banner
+    workflows:
+      glob: ".github/workflows/*.{yml,yaml}"
+      run: actionlint {staged_files} && zizmor {staged_files}
+
+pre-push:
+  commands:
+    test:
+      run: pnpm test
 
 commit-msg:
   commands:
