@@ -1,35 +1,35 @@
 import { createHash } from "node:crypto";
 
-function sha1(text: string): string {
-  return createHash("sha1").update(text).digest("hex");
+function sortKeys(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, (value as never)[key]]),
+  );
 }
 
-/** Stable hash of a request-body JSON schema, used to detect changes across syncs. */
-export function hashSchema(schema: unknown): string | undefined {
-  if (schema === undefined) return undefined;
+function serialize(value: unknown): string {
   try {
-    return sha1(JSON.stringify(schema));
+    return JSON.stringify(value, (_, v: unknown) => sortKeys(v));
   } catch {
     // A recursive schema dereferences to a circular object: serialize each object once.
     const seen = new WeakSet<object>();
-    return sha1(
-      JSON.stringify(schema, (_, value: unknown) => {
-        if (!value || typeof value !== "object") return value;
-        if (seen.has(value)) return "[seen]";
-        seen.add(value);
-        return value;
-      }),
-    );
+    return JSON.stringify(value, (_, v: unknown) => {
+      if (!v || typeof v !== "object") return v;
+      if (seen.has(v)) return "[seen]";
+      seen.add(v);
+      return sortKeys(v);
+    });
   }
 }
 
 /** Hash of a request file's content that ignores key order. */
 export function hashRequest(request: unknown): string {
-  return sha1(
-    JSON.stringify(request, (_, value: unknown) =>
-      value && typeof value === "object" && !Array.isArray(value)
-        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
-        : value,
-    ),
-  );
+  return createHash("sha1").update(serialize(request)).digest("hex");
+}
+
+/** Hash of a request-body JSON schema, used to detect changes across syncs. */
+export function hashSchema(schema: unknown): string | undefined {
+  return schema === undefined ? undefined : hashRequest(schema);
 }

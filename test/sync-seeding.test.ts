@@ -89,4 +89,18 @@ describe("sync — seeding from the spec", () => {
     const environment = await readYaml<Environment>("environments", "prod.yml");
     expect(environment.variables).toEqual([{ name: "baseUrl", value: "https://eu.example.com/v1" }]);
   });
+
+  it("does not warn of a body schema change when the spec only reorders keys", async () => {
+    await sync(
+      await writeSpec(jsonBody({ type: "object", properties: { a: { type: "string" } } })),
+      collectionDir,
+    );
+
+    const { plan } = await sync(
+      await writeSpec(jsonBody({ properties: { a: { type: "string" } }, type: "object" })),
+      collectionDir,
+    );
+
+    expect(plan.warnings).toEqual([]);
+  });
 });
