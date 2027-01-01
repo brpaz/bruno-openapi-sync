@@ -64,7 +64,7 @@ describe("sync — orphan handling", () => {
 
     expect(result.plan.skips).toHaveLength(1);
     expect(result.plan.skips[0]?.operationId).toBe("getHealth");
-    expect(result.plan.warnings.some((w) => w.includes("getHealth") && w.includes("runtime"))).toBe(true);
+    expect(result.plan.warnings.some((w) => w.includes("getHealth"))).toBe(true);
 
     const state = await readYaml<SyncState>(".bruno-openapi-sync", "state.yml");
     expect(state.operations.getHealth?.filePath).toBe("Health check.yml");
@@ -89,6 +89,37 @@ describe("sync — orphan handling", () => {
     const result = await sync(specWithoutListPets, collectionDir);
 
     expect(await exists("pets", "List all pets.yml")).toBe(true);
-    expect(result.plan.warnings.some((w) => w.includes("listPets") && w.includes("auth"))).toBe(true);
+    expect(result.plan.warnings.some((w) => w.includes("listPets"))).toBe(true);
+  });
+
+  it.each<[string, (request: HttpRequest) => void]>([
+    ["body", (r) => (r.http = { ...r.http, body: { type: "json", data: '{"hand":"written"}' } })],
+    ["docs", (r) => (r.docs = "my notes")],
+    ["settings", (r) => (r.settings = { timeout: 5 })],
+  ])("keeps an orphaned request with hand-written %s, even after a later sync", async (_, edit) => {
+    await sync(BASIC, collectionDir);
+
+    const filePath = path.join(collectionDir, "Health check.yml");
+    const request = load(await readFile(filePath, "utf8")) as HttpRequest;
+    edit(request);
+    await writeFile(filePath, dump(request), "utf8");
+
+    await sync(BASIC, collectionDir);
+    await sync(WITHOUT_HEALTH, collectionDir);
+
+    expect(await exists("Health check.yml")).toBe(true);
+  });
+
+  it("keeps an orphaned request when the sync state cannot prove it is unedited", async () => {
+    await sync(BASIC, collectionDir);
+
+    const statePath = path.join(collectionDir, ".bruno-openapi-sync", "state.yml");
+    const state = load(await readFile(statePath, "utf8")) as SyncState;
+    delete state.operations.getHealth?.generatedHash;
+    await writeFile(statePath, dump(state), "utf8");
+
+    await sync(WITHOUT_HEALTH, collectionDir);
+
+    expect(await exists("Health check.yml")).toBe(true);
   });
 });

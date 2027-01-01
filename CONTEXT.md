@@ -33,7 +33,7 @@ The `operationId → file path` mapping that makes match keys work, persisted in
 _Avoid_: Lockfile, manifest, match-key store
 
 **Orphaned request**:
-A request file whose match key no longer exists in the spec. If the file has no user-owned content, sync deletes it automatically. If it has any user-owned content, sync warns and skips deletion, leaving it for the user to remove by hand.
+A request file whose match key no longer exists in the spec. If the file still holds only what sync generated, sync deletes it automatically. Any edit (including a param value), or a sync state with no record of the generated content, makes sync warn and skip deletion, leaving it for the user to remove by hand.
 _Avoid_: Stale request, dangling request
 
 **Folder placement**:

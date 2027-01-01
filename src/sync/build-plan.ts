@@ -3,9 +3,9 @@ import type { Operation } from "../spec/operations.js";
 import type { OpenApiDocument } from "../spec/load.js";
 import type { ExistingFilesSnapshot, ExistingRequestFile } from "../collection/scan.js";
 import { folderNameForOperation, requestFileName, sanitizeFileName } from "../collection/naming.js";
-import { hashSchema } from "../collection/hash.js";
+import { hashRequest, hashSchema } from "../collection/hash.js";
 import { reconcileRequest, type SyncMode } from "./fields.js";
-import { classifyOrphan } from "./orphans.js";
+import { isUnedited } from "./orphans.js";
 import type { SyncPlan } from "./plan.js";
 
 export interface BuildPlanInput {
@@ -122,13 +122,18 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
         plan.moves.push({ operationId: op.operationId, fromPath: existingEntry.filePath, toPath: filePath });
       }
 
+      // A file stays unedited if it was before this sync, or if it now equals a fresh one.
+      const generatedHash = hashRequest(request);
+      const unedited =
+        isUnedited(existingEntry) ||
+        generatedHash === hashRequest(reconcileRequest(op, null, mode, request.info?.seq ?? 0));
+
       plan.updates.push({
         operationId: op.operationId,
         filePath,
         request,
         ...(newBodySchemaHash ? { bodySchemaHash: newBodySchemaHash } : {}),
-        generatedParamNames: op.params.map((p) => p.name),
-        generatedHeaderNames: op.headers.map((h) => h.name),
+        ...(unedited ? { generatedHash } : {}),
       });
       continue;
     }
@@ -148,8 +153,7 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
       filePath,
       request,
       ...(newBodySchemaHash ? { bodySchemaHash: newBodySchemaHash } : {}),
-      generatedParamNames: op.params.map((p) => p.name),
-      generatedHeaderNames: op.headers.map((h) => h.name),
+      generatedHash: hashRequest(request),
     });
   }
 
@@ -157,21 +161,18 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
   for (const [operationId, existingEntry] of existingIndex) {
     if (specOperationIds.has(operationId)) continue;
 
-    const classification = classifyOrphan(existingEntry);
-    if (classification.hasUserOwnedContent && mode === "normal") {
-      plan.skips.push({
-        operationId,
-        filePath: existingEntry.filePath,
-        reason: classification.reasons.join("; "),
-      });
+    const unedited = isUnedited(existingEntry);
+    const reason = "edited since sync generated it, or synced by an older version";
+    if (!unedited && mode === "normal") {
+      plan.skips.push({ operationId, filePath: existingEntry.filePath, reason });
       plan.warnings.push(
-        `Kept orphaned request at ${existingEntry.filePath} (operation "${operationId}" is no longer in the spec) — ${classification.reasons.join("; ")}.`,
+        `Kept orphaned request at ${existingEntry.filePath} (operation "${operationId}" is no longer in the spec) — ${reason}.`,
       );
     } else {
       plan.deletes.push({ operationId, filePath: existingEntry.filePath });
-      if (classification.hasUserOwnedContent) {
+      if (!unedited) {
         plan.warnings.push(
-          `Deleted orphaned request at ${existingEntry.filePath} despite user-owned content, because --overwrite was used — ${classification.reasons.join("; ")}.`,
+          `Deleted orphaned request at ${existingEntry.filePath} because --overwrite was used, although it was ${reason}.`,
         );
       }
     }

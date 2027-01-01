@@ -22,3 +22,14 @@ export function hashSchema(schema: unknown): string | undefined {
     );
   }
 }
+
+/** Hash of a request file's content that ignores key order. */
+export function hashRequest(request: unknown): string {
+  return sha1(
+    JSON.stringify(request, (_, value: unknown) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+        : value,
+    ),
+  );
+}

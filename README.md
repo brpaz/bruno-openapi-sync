@@ -103,9 +103,9 @@ Sample output:apidevtools/swagger-parser
 Did update pets/List all pets.yml
 Did move pets/Find pet by ID.yml -> animals/Find pet by ID.yml
 Did delete pets/Create a pet.yml
-Did skip deleting Health check.yml (has a runtime block (scripts/tests/assertions/variables))
+Did skip deleting Health check.yml (edited since sync generated it, or synced by an older version)
 1 created, 2 updated, 1 moved, 1 deleted, 1 skipped.
-warning: Kept orphaned request at Health check.yml (operation "getHealth" is no longer in the spec) — has a runtime block (scripts/tests/assertions/variables).
+warning: Kept orphaned request at Health check.yml (operation "getHealth" is no longer in the spec) — edited since sync generated it, or synced by an older version.
 ```
 
 ## How field ownership works
