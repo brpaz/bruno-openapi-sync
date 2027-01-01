@@ -19,6 +19,14 @@ export interface BuildPlanInput {
   collectionName: string;
 }
 
+/** Bruno does not read OpenAPI's `{name}` server variables, so each takes its default. */
+function serverUrl(server: NonNullable<OpenApiDocument["servers"]>[number]): string {
+  return server.url.replace(
+    /\{([^}]+)\}/g,
+    (placeholder, name: string) => server.variables?.[name]?.default ?? placeholder,
+  );
+}
+
 /** Normalizes `path.dirname()`'s "." for a root-level file to "" — matches the folder-key
  * convention used everywhere else (folderNameForOperation returns null at root). */
 function currentFolderKey(filePath: string): string {
@@ -184,7 +192,7 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
       const name = server.description?.trim() || `Environment ${index + 1}`;
       plan.environments.push({
         fileName: `${sanitizeFileName(name)}.yml`,
-        environment: { name, variables: [{ name: "baseUrl", value: server.url }] },
+        environment: { name, variables: [{ name: "baseUrl", value: serverUrl(server) }] },
       });
     });
   }

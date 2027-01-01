@@ -4,7 +4,7 @@ import path from "node:path";
 import { dump, load } from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sync } from "../src/index.js";
-import type { HttpRequest, RawBody } from "../src/collection/types.js";
+import type { Environment, HttpRequest, RawBody } from "../src/collection/types.js";
 
 let workDir: string;
 let collectionDir: string;
@@ -70,5 +70,23 @@ describe("sync — seeding from the spec", () => {
     await sync(spec, collectionDir);
 
     expect((await readYaml<HttpRequest>("n.yml")).http?.auth).toBeUndefined();
+  });
+
+  it("fills server URL variables with their defaults", async () => {
+    const spec = await writeSpec({
+      servers: [
+        {
+          url: "https://{region}.example.com/{version}",
+          description: "prod",
+          variables: { region: { default: "eu" }, version: { default: "v1" } },
+        },
+      ],
+      paths: {},
+    });
+
+    await sync(spec, collectionDir);
+
+    const environment = await readYaml<Environment>("environments", "prod.yml");
+    expect(environment.variables).toEqual([{ name: "baseUrl", value: "https://eu.example.com/v1" }]);
   });
 });
