@@ -2,3 +2,23 @@ node_modules/
 dist/
 *.log
 .DS_Store
+
+# Env files
+.env
+.env.*
+!.env.example
+
+# Devenv and direnv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv
+
+# Caches and reports
+*.tsbuildinfo
+*.tgz
+*.sarif
+.eslintcache
+.vitest
+coverage/
+reports/
