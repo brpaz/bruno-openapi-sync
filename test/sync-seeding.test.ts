@@ -59,4 +59,16 @@ describe("sync — seeding from the spec", () => {
     const request = await readYaml<HttpRequest>("n.yml");
     expect(JSON.parse((request.http?.body as RawBody).data)).toEqual(expected);
   });
+
+  it("does not seed a cookie API key as a header", async () => {
+    const spec = await writeSpec({
+      components: { securitySchemes: { session: { type: "apiKey", in: "cookie", name: "sid" } } },
+      security: [{ session: [] }],
+      paths: { "/n": { get: { operationId: "n" } } },
+    });
+
+    await sync(spec, collectionDir);
+
+    expect((await readYaml<HttpRequest>("n.yml")).http?.auth).toBeUndefined();
+  });
 });

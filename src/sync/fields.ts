@@ -149,7 +149,8 @@ function toHeaderEntry(param: Operation["params"][number]): HttpRequestHeader {
 function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined {
   if (!scheme) return undefined;
 
-  if (scheme.type === "apiKey" && scheme.paramName) {
+  // OpenCollection places an API key in a header or the query only, so a cookie key stays unseeded.
+  if (scheme.type === "apiKey" && scheme.paramName && scheme.location !== "cookie") {
     return {
       type: "apikey",
       key: scheme.paramName,
