@@ -38,11 +38,9 @@ export type { Info } from "@opencollection/types/common/info";
 export interface SyncStateOperationEntry {
   filePath: string;
   bodySchemaHash?: string;
-  /** Param/header names that were spec-derived as of the last sync — lets orphan
-   * classification (CONTEXT.md "Orphaned request") tell a user-added entry apart from a
-   * generated one without a live spec operation to diff against. */
-  generatedParamNames?: string[];
-  generatedHeaderNames?: string[];
+  /** Hash of the request file as long as it holds only what sync generated. Orphan
+   * handling (CONTEXT.md "Orphaned request") deletes a file only when it still matches. */
+  generatedHash?: string;
 }
 
 export interface SyncState {

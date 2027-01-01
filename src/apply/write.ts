@@ -45,15 +45,11 @@ export async function applyPlan(collectionDir: string, plan: SyncPlan): Promise<
   // Skips leave the file and its state entry untouched — CONTEXT.md "Orphaned request".
 
   const state = await readSyncState(collectionDir);
-  for (const { operationId, filePath, bodySchemaHash, generatedParamNames, generatedHeaderNames } of [
-    ...plan.creates,
-    ...plan.updates,
-  ]) {
+  for (const { operationId, filePath, bodySchemaHash, generatedHash } of [...plan.creates, ...plan.updates]) {
     state.operations[operationId] = {
       filePath,
       ...(bodySchemaHash ? { bodySchemaHash } : {}),
-      generatedParamNames,
-      generatedHeaderNames,
+      ...(generatedHash ? { generatedHash } : {}),
     };
   }
   for (const { operationId } of plan.deletes) {

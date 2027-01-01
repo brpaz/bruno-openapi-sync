@@ -7,11 +7,13 @@ export function toBrunoUrl(path: string): string {
 
 /** First tag decides folder placement; untagged operations land at the collection root. */
 export function folderNameForOperation(tags: string[]): string | null {
-  return tags[0]?.trim() || null;
+  return sanitizeFileName(tags[0] ?? "") || null;
 }
 
+/** Makes a spec-provided string safe to use as one path segment. */
 export function sanitizeFileName(name: string): string {
-  return name.replace(INVALID_FILENAME_CHARS, "_").trim();
+  const safe = name.replace(INVALID_FILENAME_CHARS, "_").trim();
+  return safe === "." || safe === ".." ? safe.replaceAll(".", "_") : safe;
 }
 
 /**

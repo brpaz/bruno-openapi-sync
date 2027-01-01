@@ -9,8 +9,7 @@ export interface ExistingRequestFile {
   filePath: string;
   request: HttpRequest;
   bodySchemaHash?: string;
-  generatedParamNames?: string[];
-  generatedHeaderNames?: string[];
+  generatedHash?: string;
 }
 
 /**
@@ -38,8 +37,7 @@ export async function scanCollection(collectionDir: string): Promise<Map<string,
       filePath: entry.filePath,
       request,
       ...(entry.bodySchemaHash ? { bodySchemaHash: entry.bodySchemaHash } : {}),
-      ...(entry.generatedParamNames ? { generatedParamNames: entry.generatedParamNames } : {}),
-      ...(entry.generatedHeaderNames ? { generatedHeaderNames: entry.generatedHeaderNames } : {}),
+      ...(entry.generatedHash ? { generatedHash: entry.generatedHash } : {}),
     });
   }
 

@@ -72,22 +72,25 @@ describe("sync — param/header per-entry diffing", () => {
     ]);
   });
 
-  it("regenerates a spec-matched param's value/required/type even if the user had edited it", async () => {
-    await sync(BASIC, collectionDir);
+  it("keeps the value and disabled flag of a spec-matched entry, and regenerates the rest", async () => {
+    await sync(WITH_HEADER, collectionDir);
 
-    const filePath = path.join(collectionDir, "pets", "List all pets.yml");
+    const filePath = path.join(collectionDir, "pets", "Find pet by ID.yml");
     const request = load(await readFile(filePath, "utf8")) as HttpRequest;
-    const limitParam = request.http?.params?.find((p) => p.name === "limit");
-    if (limitParam) limitParam.value = "50"; // user typed in a real test value
+    for (const entry of [...(request.http?.params ?? []), ...(request.http?.headers ?? [])]) {
+      entry.value = "mine";
+      entry.disabled = true;
+      entry.description = "stale";
+    }
     await writeFile(filePath, dump(request), "utf8");
 
-    await sync(BASIC, collectionDir);
+    await sync(WITH_HEADER, collectionDir);
 
-    const updated = await readYaml<HttpRequest>("pets", "List all pets.yml");
-    // spec-matched entries are fully regenerated, including value — only entirely
-    // user-added (unmatched-name) entries are preserved verbatim (CONTEXT.md "Param/header entry")
-    expect(updated.http?.params).toEqual([
-      { name: "limit", value: "", type: "query", description: "Max number of results" },
+    const updated = await readYaml<HttpRequest>("pets", "Find pet by ID.yml");
+    expect(updated.http?.headers).toEqual([
+      { name: "X-Trace-Id", value: "mine", disabled: true, description: "Correlation id" },
     ]);
+    expect(updated.http?.params?.[0]).toMatchObject({ value: "mine", disabled: true, type: "path" });
+    expect(updated.http?.params?.[0]?.description).not.toBe("stale");
   });
 });

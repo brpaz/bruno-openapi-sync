@@ -5,8 +5,7 @@ export interface PlanCreate {
   filePath: string;
   request: HttpRequest;
   bodySchemaHash?: string;
-  generatedParamNames: string[];
-  generatedHeaderNames: string[];
+  generatedHash?: string;
 }
 
 export interface PlanUpdate {
@@ -14,8 +13,7 @@ export interface PlanUpdate {
   filePath: string;
   request: HttpRequest;
   bodySchemaHash?: string;
-  generatedParamNames: string[];
-  generatedHeaderNames: string[];
+  generatedHash?: string;
 }
 
 export interface PlanMove {

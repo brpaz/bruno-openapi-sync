@@ -30,10 +30,14 @@
   color: FBCA04
   description: Performance improvement
 
-- name: skip-changelog
-  color: FFFFFF
-  description: Exclude from release notes
-
 - name: major-update
   color: B60205
   description: Major version bump (Renovate) — needs manual review
+
+- name: area/ci
+  color: C2E0C6
+  description: Workflows and automation
+
+- name: area/docs
+  color: C2E0C6
+  description: Documentation

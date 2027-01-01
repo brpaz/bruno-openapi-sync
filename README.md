@@ -103,16 +103,16 @@ Sample output:apidevtools/swagger-parser
 Did update pets/List all pets.yml
 Did move pets/Find pet by ID.yml -> animals/Find pet by ID.yml
 Did delete pets/Create a pet.yml
-Did skip deleting Health check.yml (has a runtime block (scripts/tests/assertions/variables))
+Did skip deleting Health check.yml (edited since sync generated it, or synced by an older version)
 1 created, 2 updated, 1 moved, 1 deleted, 1 skipped.
-warning: Kept orphaned request at Health check.yml (operation "getHealth" is no longer in the spec) — has a runtime block (scripts/tests/assertions/variables).
+warning: Kept orphaned request at Health check.yml (operation "getHealth" is no longer in the spec) — edited since sync generated it, or synced by an older version.
 ```
 
 ## How field ownership works
 
 Every request/environment file is split into three kinds of field:
 
-- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, and per-entry-matched `http.params`/`http.headers`. Always overwritten from the spec on every sync.
+- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, and per-entry-matched `http.params`/`http.headers`. Always overwritten from the spec on every sync, except that a param or header keeps your value and `disabled` flag.
 - **Seeded** — `http.auth`, `http.body`, `info.seq`, and environment files. Given a best-effort default the first time a request is created, then left alone on every later sync — even if you edit them, even if the spec changes.
 - **User-owned** — everything else: `runtime` scripts, `settings`, custom headers/params you added by hand, any extra key you add to the file. Never touched.
 

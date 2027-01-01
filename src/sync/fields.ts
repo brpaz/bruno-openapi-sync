@@ -96,11 +96,12 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
 
 /**
  * Per-entry diff for `http.params`/`http.headers` (CONTEXT.md "Param/header entry"):
- * an existing entry whose name matches a spec param/header is regenerated in place;
+ * an existing entry whose name matches a spec param/header is regenerated in place,
+ * keeping its value and any key the spec does not drive, such as `disabled`;
  * an existing entry with no spec match (user-added) is kept verbatim; a spec
  * param/header with no existing entry is appended.
  */
-function reconcileEntries<T extends { name: string }>(
+function reconcileEntries<T extends { name: string; value: string; description?: unknown }>(
   existingEntries: T[] | undefined,
   specEntries: OperationParam[],
   toEntry: (p: OperationParam) => T,
@@ -110,7 +111,12 @@ function reconcileEntries<T extends { name: string }>(
 
   const result = (existingEntries ?? []).map((entry) => {
     const specParam = specByName.get(entry.name);
-    return specParam ? toEntry(specParam) : entry;
+    if (!specParam) return entry;
+
+    const merged = { ...entry, ...toEntry(specParam), value: entry.value };
+    // The spec drives the description, so one it no longer has must not linger.
+    if (!specParam.description) delete merged.description;
+    return merged;
   });
 
   for (const specParam of specEntries) {
@@ -143,7 +149,8 @@ function toHeaderEntry(param: Operation["params"][number]): HttpRequestHeader {
 function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined {
   if (!scheme) return undefined;
 
-  if (scheme.type === "apiKey" && scheme.paramName) {
+  // OpenCollection places an API key in a header or the query only, so a cookie key stays unseeded.
+  if (scheme.type === "apiKey" && scheme.paramName && scheme.location !== "cookie") {
     return {
       type: "apikey",
       key: scheme.paramName,
