@@ -1,7 +1,13 @@
 import type { Operation, OperationParam, ResolvedSecurityScheme } from "../spec/operations.js";
 import { toBrunoUrl } from "../collection/naming.js";
-import { exampleFromSchema } from "./example-body.js";
-import type { Auth, HttpRequest, HttpRequestHeader, HttpRequestParam, RawBody } from "../collection/types.js";
+import { exampleFromSchema, propertiesOfSchema } from "./example-body.js";
+import type {
+  Auth,
+  HttpRequest,
+  HttpRequestBody,
+  HttpRequestHeader,
+  HttpRequestParam,
+} from "../collection/types.js";
 
 export type SyncMode = "normal" | "overwrite";
 
@@ -172,12 +178,56 @@ function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined 
 }
 
 const JSON_CONTENT_TYPE = /json/i;
+const URLENCODED_CONTENT_TYPE = /^application\/x-www-form-urlencoded/i;
+const MULTIPART_CONTENT_TYPE = /^multipart\/form-data/i;
 
-/** Best-effort example `http.body` from the request schema (seeded once, JSON bodies only). */
-function seedBody(op: Operation): RawBody | undefined {
-  if (!op.requestBodySchema || !op.requestBodyContentType) return undefined;
-  if (!JSON_CONTENT_TYPE.test(op.requestBodyContentType)) return undefined;
+/** Best-effort example `http.body` from the request schema (seeded once). */
+function seedBody(op: Operation): HttpRequestBody | undefined {
+  const { requestBodySchema: schema, requestBodyContentType: contentType } = op;
+  if (!schema || !contentType) return undefined;
 
-  const example = exampleFromSchema(op.requestBodySchema);
-  return { type: "json", data: JSON.stringify(example, null, 2) };
+  if (JSON_CONTENT_TYPE.test(contentType)) {
+    return { type: "json", data: JSON.stringify(exampleFromSchema(schema), null, 2) };
+  }
+
+  const fields = Object.entries(propertiesOfSchema(schema)).map(([name, property]) => {
+    const { description } = property as { description?: string };
+    return { name, property, ...(description ? { description } : {}) };
+  });
+  if (fields.length === 0) return undefined;
+
+  if (URLENCODED_CONTENT_TYPE.test(contentType)) {
+    return {
+      type: "form-urlencoded",
+      data: fields.map(({ property, name, ...rest }) => ({ name, value: toFormValue(property), ...rest })),
+    };
+  }
+
+  if (MULTIPART_CONTENT_TYPE.test(contentType)) {
+    return {
+      type: "multipart-form",
+      data: fields.map(({ property, name, ...rest }) =>
+        isFileSchema(property)
+          ? { name, type: "file" as const, value: [], ...rest }
+          : { name, type: "text" as const, value: toFormValue(property), ...rest },
+      ),
+    };
+  }
+
+  return undefined;
+}
+
+/** A form field is a string, and an array one is filled with a single item. */
+function toFormValue(schema: unknown): string {
+  const example = exampleFromSchema(schema);
+  const value: unknown = Array.isArray(example) ? example[0] : example;
+  if (value === null || value === undefined) return "";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+/** OpenAPI 3.0 marks a file with `format: binary`, 3.1 with `contentMediaType`. */
+function isFileSchema(schema: unknown): boolean {
+  const s = schema as { type?: unknown; format?: unknown; contentMediaType?: unknown; items?: unknown };
+  if (s.type === "array") return isFileSchema(s.items ?? {});
+  return s.format === "binary" || s.contentMediaType === "application/octet-stream";
 }

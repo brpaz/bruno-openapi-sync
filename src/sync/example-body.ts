@@ -1,4 +1,4 @@
-/** Best-effort placeholder generator for seeding an initial JSON request body from a schema. */
+/** Best-effort placeholder generator for seeding an initial request body from a schema. */
 export function exampleFromSchema(schema: unknown, depth = 0): unknown {
   if (!schema || typeof schema !== "object" || depth > 6) return null;
   const s = schema as Record<string, unknown>;
@@ -36,6 +36,22 @@ export function exampleFromSchema(schema: unknown, depth = 0): unknown {
     default:
       return s.properties ? exampleFromSchema({ ...s, type: "object" }, depth) : null;
   }
+}
+
+/** The properties of an object schema, including those its composed schemas declare. */
+export function propertiesOfSchema(schema: unknown, depth = 0): Record<string, unknown> {
+  if (!isPlainObject(schema) || depth > 6) return {};
+
+  const variants = schema.oneOf ?? schema.anyOf;
+  const parts = [
+    ...(Array.isArray(schema.allOf) ? schema.allOf : []),
+    ...(Array.isArray(variants) ? variants.slice(0, 1) : []),
+  ];
+  return Object.assign(
+    {},
+    ...parts.map((part) => propertiesOfSchema(part, depth + 1)),
+    schema.properties ?? {},
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

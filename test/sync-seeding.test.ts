@@ -103,4 +103,45 @@ describe("sync — seeding from the spec", () => {
 
     expect(plan.warnings).toEqual([]);
   });
+
+  it.each<[string, string, unknown]>([
+    [
+      "application/x-www-form-urlencoded",
+      "form-urlencoded",
+      [
+        { name: "name", value: "", description: "Pet name" },
+        { name: "age", value: "3" },
+        { name: "tags", value: "" },
+        { name: "photo", value: "" },
+      ],
+    ],
+    [
+      "multipart/form-data",
+      "multipart-form",
+      [
+        { name: "name", type: "text", value: "", description: "Pet name" },
+        { name: "age", type: "text", value: "3" },
+        { name: "tags", type: "text", value: "" },
+        { name: "photo", type: "file", value: [] },
+      ],
+    ],
+  ])("seeds a %s body from the schema properties", async (contentType, type, data) => {
+    const schema = {
+      allOf: [{ type: "object", properties: { name: { type: "string", description: "Pet name" } } }],
+      properties: {
+        age: { type: "integer", example: 3 },
+        tags: { type: "array", items: { type: "string" } },
+        photo: { type: "string", format: "binary" },
+      },
+    };
+    const spec = await writeSpec({
+      paths: {
+        "/n": { post: { operationId: "n", requestBody: { content: { [contentType]: { schema } } } } },
+      },
+    });
+
+    await sync(spec, collectionDir);
+
+    expect((await readYaml<HttpRequest>("n.yml")).http?.body).toEqual({ type, data });
+  });
 });
