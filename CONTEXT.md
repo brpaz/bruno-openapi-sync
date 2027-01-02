@@ -29,7 +29,7 @@ The stable identifier used to pair an OpenAPI operation with an existing request
 _Avoid_: Slug, request ID
 
 **Sync state**:
-The `operationId → file path` mapping that makes match keys work, persisted in a sidecar file this tool owns exclusively (`.bruno-openapi-sync/state.yml` at the collection root) — never written into request files themselves. Request/folder/environment YAML files carry no sync-specific fields; Bruno's app never sees or touches sync state. If the sidecar is lost, sync state is gone: existing synced files become indistinguishable from adopted hand-written files (see Adoption) and re-syncing creates duplicates rather than guessing at reconciliation — there is no fuzzy-rebuild fallback.
+The `operationId → file path` mapping that makes match keys work, persisted in a sidecar file this tool owns exclusively (`.bruno-openapi-sync/state.yml` at the collection root) — never written into request files themselves. Request/folder/environment YAML files carry no sync-specific fields; Bruno's app never sees or touches sync state. It also records each file's content hash, so a renamed file is followed (ADR-0003), and the params, headers and response examples the spec declared, so a dropped one can be removed. An unreadable or unknown-version sidecar fails the sync. If the sidecar is lost, sync state is gone: existing synced files become indistinguishable from adopted hand-written files (see Adoption) and re-syncing creates duplicates rather than guessing at reconciliation — there is no fuzzy-rebuild fallback.
 _Avoid_: Lockfile, manifest, match-key store
 
 **Orphaned request**:
@@ -45,13 +45,22 @@ _Avoid_: Tag mapping, category
 _Avoid_: Endpoint URL, request URL
 
 **Param/header entry**:
-An entry in `http.params` or `http.headers`. Matched to the spec by name in normal sync mode: a name present in the spec gets its type and description regenerated, while its value and any other key (such as `disabled`) are kept; a name absent from the spec (user-added, e.g. a debug header) is left untouched; a spec entry missing from the file is appended, with its value seeded from the example, default or enum the spec declares. Overwrite mode replaces the whole array from the spec instead.
+An entry in `http.params` or `http.headers`. Matched to the spec by name in normal sync mode: an entry the spec declares (same name and location; header names ignore case) gets its type and description regenerated, while its value and any other key (such as `disabled`) are kept; an entry the spec declared at the last sync and no longer does is removed; any other (user-added, e.g. a debug header) is left untouched; a spec entry missing from the file is appended, with its value seeded from the example, default or enum the spec declares. An optional query param or header starts `disabled`, and is enabled if it becomes required, unless the user disabled it themselves. Overwrite mode replaces the whole array from the spec instead.
 _Avoid_: Header field, param field
 
+**Deprecated operation**:
+Its request is tagged `deprecated`. With `--skip-deprecated`, no request is created for it, and one already synced keeps syncing.
+
+**Untrusted spec text**:
+`{{` in a spec is broken into `{ {`, so a spec cannot make a request expand a variable. `readOnly` properties are left out of request bodies, including from examples, except an example written as a string.
+
+**Drift**:
+A sync would change the collection. `--check` reports it through the exit code without writing. Content hashes in the sync state follow hand edits, so they do not count.
+
 **Response example**:
-An entry in a request's `examples`, generated for each response the spec declares an example for, and matched by name (such as `200 OK`). The spec owns the entries bearing its names; one saved under any other name is left untouched. Overwrite mode replaces the whole list.
+An entry in a request's `examples`, generated for each response the spec declares an example for, and matched by name (such as `200 OK`). The spec owns the entries bearing its names, and removes one it no longer declares; one saved under any other name is left untouched. Only `example` and `examples` count: a `default` or `enum` is not a reply. Overwrite mode replaces the whole list.
 _Avoid_: Mock, sample response
 
 **Seeded field**:
-A field that is user-owned like any other (sync never overwrites it on later runs) but gets a best-effort default written once, at file creation, derived from the spec. `http.auth` is the canonical example — seeded from the operation's security scheme on first creation, then permanently hands-off. Environment files (`environments/*.yml`) follow the same rule at the file level: generated once from the spec's `servers` array only if `environments/` is empty on first sync, never touched again. Request body (`http.body`) is also seeded: generated from the spec's examples, or else the operation's schema, on file creation, then fully user-owned in normal mode — a later spec schema change only triggers a CLI warning, it doesn't touch the file. `--overwrite` regenerates it. `info.seq` (Bruno's manual UI ordering number) is seeded too: assigned once on creation (next available slot), never recomputed in normal mode — new operations append at the end of the current order rather than being spliced into spec position.
+A field that is user-owned like any other (sync never overwrites it on later runs) but gets a best-effort default written once, at file creation, derived from the spec. `http.auth` is the canonical example — seeded from the operation's security scheme on first creation, then permanently hands-off. Environment files (`environments/*.yml`) follow the same rule at the file level: generated once from the spec's `servers` array only if `environments/` is empty on first sync, never touched again. A relative server URL is resolved against the spec URL. `--overwrite` rewrites `baseUrl` and keeps the other variables. It keeps an existing `baseUrl` when the spec's cannot be used, and skips a file it cannot parse. Request body (`http.body`) is also seeded: generated from the spec's examples, or else the operation's schema, on file creation, then fully user-owned in normal mode — a later spec schema change only triggers a CLI warning, it doesn't touch the file. `--overwrite` regenerates it. `info.seq` (Bruno's manual UI ordering number) is seeded too: assigned once on creation (next available slot), never recomputed in normal mode — new operations append at the end of the current order rather than being spliced into spec position.
 _Avoid_: Default field, initial field

@@ -14,7 +14,7 @@
 [Bruno](https://www.usebruno.com) collections built from an OpenAPI spec tend to get hand-edited over time — auth, test scripts, example bodies. Existing generators regenerate the whole collection on every run, so a re-sync after the spec changes wipes that work out. This project exists to make re-syncing safe: keep structure in lockstep with the spec while leaving anything a human touched untouched.
 
 > [!NOTE]
-> **AI-assisted / vibe-coded project, built for personal use.** This tool was built end-to-end with an AI coding agent, from requirements-gathering through implementation and tests, with a human reviewing decisions and steering scope along the way. It's tested (30 tests, all passing) and has been run against a real hosted spec, but it hasn't seen production use. Use it at your own risk — read the code before trusting it with a collection you care about.
+> **AI-assisted / vibe-coded project, built for personal use.** This tool was built end-to-end with an AI coding agent, from requirements-gathering through implementation and tests, with a human reviewing decisions and steering scope along the way. It's tested and has been run against a real hosted spec, but it hasn't seen production use. Use it at your own risk — read the code before trusting it with a collection you care about.
 
 ### Why not Bruno's own built-in OpenAPI sync?
 
@@ -32,6 +32,8 @@ Open `./my-collection` in Bruno. Change the spec, run the same command again —
 
 - **Safe re-sync** — generated fields (`method`, `url`, folder placement) always update; user-owned fields (`runtime` scripts, hand-added headers, edited auth/body) never do
 - **Field-level, not file-level, ownership** — a single request file can mix spec-derived and hand-written content; sync only ever touches the parts it owns
+- **Drift check** — `--check` fails a CI job when the collection is behind the spec
+- **Optional params start disabled** — so a new request does not send empty values
 - **Orphan handling** — a request whose operation was removed from the spec is deleted automatically if untouched, or kept with a warning if you've added anything to it
 - **Folder sync** — requests move between folders automatically when an operation's tag changes
 - **`--overwrite` escape hatch** — when you do want a clean, forced regeneration, one flag suspends every ownership rule
@@ -78,15 +80,34 @@ bruno-openapi-sync sync --spec ./openapi.yaml --output ./my-collection
 ## Usage
 
 ```
-bruno-openapi-sync sync --spec <path-or-url> --output <dir> [--overwrite] [--dry-run]
+bruno-openapi-sync sync [--spec <path-or-url>] [--output <dir>] [--config <file>] [--overwrite] [--dry-run] [--check] [--skip-deprecated]
 ```
 
-| Flag                 | Required | Description                                                                                       |
-| -------------------- | -------- | ------------------------------------------------------------------------------------------------- |
-| `--spec <pathOrUrl>` | yes      | Local file path or `http(s)://` URL to an OpenAPI 3.0.x/3.1.x spec (Swagger 2.0 is rejected)      |
-| `--output <dir>`     | yes      | Bruno collection directory. Created/bootstrapped automatically if it doesn't exist yet            |
-| `--overwrite`        | no       | Suspend all field-ownership rules — the spec wins everywhere, including fields you've hand-edited |
-| `--dry-run`          | no       | Print the plan (creates/updates/moves/deletes/skips) without writing anything                     |
+| Flag                 | Description                                                                                  |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `--spec <pathOrUrl>` | Local file path or `http(s)://` URL to an OpenAPI 3.0.x/3.1.x spec (Swagger 2.0 is rejected) |
+| `--output <dir>`     | Bruno collection directory. Created/bootstrapped automatically if it doesn't exist yet       |
+| `--config <file>`    | Config file. Defaults to `bruno-openapi-sync.yml` in the current directory, if present       |
+| `--overwrite`        | Suspend all field-ownership rules — the spec wins everywhere, including hand-edited fields   |
+| `--dry-run`          | Print the plan (creates/updates/moves/deletes/skips) without writing anything                |
+| `--check`            | Like `--dry-run`, and exit with `2` if a sync would change anything (`1` is an error)        |
+| `--skip-deprecated`  | Do not create requests for deprecated operations. Otherwise they are tagged `deprecated`     |
+
+`--spec` and `--output` are required, as flags or in the config file.
+
+A `{{` in the spec is written as `{ {`, so a spec cannot read your variables.
+
+A spec can be served from `localhost` or a loopback address. A `$ref` or a redirect to an internal address is refused.
+
+### Config file
+
+```yaml
+spec: ./openapi.yaml
+output: ./my-collection
+skipDeprecated: true
+```
+
+Relative paths are relative to the config file. Flags take precedence.
 
 ### Examples
 
@@ -97,14 +118,14 @@ bruno-openapi-sync sync --spec ./openapi.yaml --output ./my-collection
 # Re-sync after the spec changed — updates structure, keeps your edits
 bruno-openapi-sync sync --spec ./openapi.yaml --output ./my-collection
 
-# Preview what a sync would doapidevtools/swagger-parser
+# Preview what a sync would do
 bruno-openapi-sync sync --spec ./openapi.yaml --output ./my-collection --dry-run
 
-# Force a clean regeneration, discarding hand-editsapidevtools/swagger-parser
+# Force a clean regeneration, discarding hand-edits
 bruno-openapi-sync sync --spec ./openapi.yaml --output ./my-collection --overwrite
 ```
 
-Sample output:apidevtools/swagger-parser
+Sample output:
 
 ```
 Did update pets/List all pets.yml
@@ -119,11 +140,11 @@ warning: Kept orphaned request at Health check.yml (operation "getHealth" is no 
 
 Every request/environment file is split into three kinds of field:
 
-- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, per-entry-matched `http.params`/`http.headers`, and response `examples` matched by name. Always overwritten from the spec on every sync, except that a param or header keeps your value and `disabled` flag.
+- **Generated** — `info.name`, `http.method`, `http.url`, folder placement, per-entry-matched `http.params`/`http.headers`, and response `examples` matched by name. Always overwritten from the spec on every sync, except that a param or header keeps your value and `disabled` flag. A param, header or response example the spec drops is removed.
 - **Seeded** — `http.auth`, `http.body`, `info.seq`, and environment files. Given a best-effort default the first time a request is created, then left alone on every later sync — even if you edit them, even if the spec changes.
 - **User-owned** — everything else: `runtime` scripts, `settings`, custom headers/params you added by hand, any extra key you add to the file. Never touched.
 
-The match key linking a spec operation to its file across syncs is the spec's `operationId`, tracked in `.bruno-openapi-sync/state.yml` — never written into the request file itself (Bruno's own schema validation can't be trusted to preserve an unrecognized field through an open-and-save round trip).
+The match key linking a spec operation to its file across syncs is the spec's `operationId`, tracked in `.bruno-openapi-sync/state.yml` (commit it with the collection) — never written into the request file itself (Bruno's own schema validation can't be trusted to preserve an unrecognized field through an open-and-save round trip).
 
 Full rationale is in [`CONTEXT.md`](./CONTEXT.md) and [`docs/adr/`](./docs/adr/).
 
