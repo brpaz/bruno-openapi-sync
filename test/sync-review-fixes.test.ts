@@ -1,6 +1,8 @@
-import { rm } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { sync } from "../src/index.js";
+import { loadConfig } from "../src/config.js";
 import { hasChanges } from "../src/sync/plan.js";
 import { planEnvironments } from "../src/sync/environments.js";
 import type { HttpRequest, SyncState } from "../src/collection/types.js";
@@ -124,7 +126,21 @@ describe("sync state", () => {
   });
 });
 
-describe("servers", () => {
+describe("config and servers", () => {
+  it("reads a config file holding only comments as empty", async () => {
+    const file = path.join(ws.root(), "sync.yml");
+    await writeFile(file, "# spec: x\n", "utf8");
+
+    expect(await loadConfig(file)).toEqual({});
+  });
+
+  it("names the config file it cannot parse", async () => {
+    const file = path.join(ws.root(), "sync.yml");
+    await writeFile(file, "spec: [", "utf8");
+
+    await expect(loadConfig(file)).rejects.toThrow(/sync\.yml/);
+  });
+
   it("warns about an unfilled placeholder instead of failing", () => {
     const { warnings } = planEnvironments(
       [{ url: "http://localhost:{port}" }],

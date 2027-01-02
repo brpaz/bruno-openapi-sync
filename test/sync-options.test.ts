@@ -1,5 +1,8 @@
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { sync } from "../src/index.js";
+import { loadConfig } from "../src/config.js";
 import { hasChanges } from "../src/sync/plan.js";
 import type { HttpRequest } from "../src/collection/types.js";
 import { useWorkspace } from "./helpers.js";
@@ -65,5 +68,31 @@ describe("deprecated operations", () => {
     expect(plan.creates).toEqual([]);
     expect(plan.deletes).toEqual([]);
     expect(plan.updates.map((u) => u.operationId)).toEqual(["a"]);
+  });
+});
+
+describe("config file", () => {
+  it("resolves paths against its own folder, and leaves URLs alone", async () => {
+    const file = path.join(ws.root(), "sync.yml");
+    await writeFile(file, "spec: https://example.test/openapi.json\noutput: ./out\n", "utf8");
+
+    expect(await loadConfig(file)).toEqual({
+      spec: "https://example.test/openapi.json",
+      output: path.join(ws.root(), "out"),
+    });
+  });
+
+  it("rejects an unknown key", async () => {
+    const file = path.join(ws.root(), "sync.yml");
+    await writeFile(file, "outptu: ./out\n", "utf8");
+
+    await expect(loadConfig(file)).rejects.toThrow(/outptu/);
+  });
+
+  it("is optional unless it was asked for", async () => {
+    const file = path.join(ws.root(), "missing.yml");
+
+    expect(await loadConfig(file, { optional: true })).toEqual({});
+    await expect(loadConfig(file)).rejects.toThrow(/missing\.yml/);
   });
 });
