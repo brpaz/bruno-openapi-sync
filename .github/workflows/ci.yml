@@ -40,7 +40,7 @@ jobs:
       - run: pnpm build
 
   # the oldest Node release that package.json "engines" allows
-  test-min-node:
+  test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -54,7 +54,7 @@ jobs:
       - run: pnpm build
 
   publish:
-    needs: [build, test-min-node]
+    needs: [build, test]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
