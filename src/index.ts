@@ -11,6 +11,8 @@ import type { SyncPlan } from "./sync/plan.js";
 export interface SyncOptions {
   mode?: SyncMode;
   dryRun?: boolean;
+  /** Do not create requests for deprecated operations. */
+  skipDeprecated?: boolean;
 }
 
 export interface SyncResult {
@@ -29,8 +31,8 @@ export async function sync(
 
   const document = await loadSpec(specPathOrUrl);
   const operations = flattenOperations(document);
-  const existingIndex = await scanCollection(collectionDir);
   const existingFiles = await scanExistingFiles(collectionDir);
+  const existingIndex = await scanCollection(collectionDir, existingFiles);
 
   const collectionHasOpencollectionYml = await pathExists(path.join(collectionDir, "opencollection.yml"));
   const collectionHasEnvironments = await directoryHasFiles(path.join(collectionDir, "environments"));
@@ -38,10 +40,12 @@ export async function sync(
 
   const plan = buildPlan({
     document,
+    specPathOrUrl,
     operations,
     existingIndex,
     existingFiles,
     mode,
+    skipDeprecated: options.skipDeprecated ?? false,
     collectionHasOpencollectionYml,
     collectionHasEnvironments,
     collectionName,

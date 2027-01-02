@@ -2,7 +2,7 @@ import { STATUS_CODES } from "node:http";
 import type { Operation, OperationResponse } from "../spec/operations.js";
 import { toBrunoUrl } from "../collection/naming.js";
 import type { HttpRequestExample } from "../collection/types.js";
-import { declaredExample, toBodyText } from "./example-body.js";
+import { explicitExample, isPlainObject, toBodyText } from "./example-body.js";
 
 /**
  * Bruno examples for the responses the spec declares an example for. A placeholder built
@@ -43,10 +43,12 @@ function declaredValues({ mediaType }: OperationResponse): { key?: string; value
     schema?: unknown;
   };
 
-  const named = Object.entries(examples ?? {}).filter(([, example]) => "value" in example);
+  const named = Object.entries(examples ?? {}).filter(
+    ([, example]) => isPlainObject(example) && "value" in example,
+  );
   if (named.length > 0) return named.map(([key, { value }]) => ({ key, value }));
 
-  const value = declaredExample(mediaType) ?? declaredExample(schema);
+  const value = explicitExample(mediaType) ?? explicitExample(schema);
   return value === undefined ? [] : [{ value }];
 }
 

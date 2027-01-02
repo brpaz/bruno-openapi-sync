@@ -41,6 +41,14 @@ export interface SyncStateOperationEntry {
   /** Hash of the request file as long as it holds only what sync generated. Orphan
    * handling (CONTEXT.md "Orphaned request") deletes a file only when it still matches. */
   generatedHash?: string;
+  /** Finds the file again after a rename (ADR-0003). */
+  contentHash?: string;
+  /** Keys of the params and headers the spec declared, so a dropped one can be removed. */
+  entries?: string[];
+  /** Keys of the entries sync disabled, so it can enable one that becomes required. */
+  disabled?: string[];
+  /** Names of the generated response examples, so a dropped one can be removed. */
+  examples?: string[];
 }
 
 export interface SyncState {

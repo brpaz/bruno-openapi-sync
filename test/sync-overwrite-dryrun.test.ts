@@ -99,7 +99,7 @@ describe("sync — --dry-run", () => {
 
     expect(result.applied).toBe(false);
     expect(result.plan.creates).toHaveLength(1); // deletePet
-    expect(result.plan.updates).toHaveLength(2); // listPets, getPetById
+    expect(result.plan.updates).toHaveLength(1); // getPetById; listPets is unchanged
     expect(result.plan.moves).toHaveLength(1); // getPetById: pets -> animals
     expect(result.plan.deletes).toHaveLength(1); // createPet, no user content
     expect(result.plan.skips).toHaveLength(1); // getHealth, has runtime content

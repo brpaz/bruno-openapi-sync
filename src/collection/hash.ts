@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { HttpRequest } from "./types.js";
 
 function sortKeys(value: unknown): unknown {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
@@ -27,6 +28,11 @@ function serialize(value: unknown): string {
 /** Hash of a request file's content that ignores key order. */
 export function hashRequest(request: unknown): string {
   return createHash("sha1").update(serialize(request)).digest("hex");
+}
+
+/** Hash that survives what Bruno changes when a file is renamed: the name and the order. */
+export function hashContent(request: HttpRequest): string {
+  return hashRequest({ ...request, info: { ...request.info, name: undefined, seq: undefined } });
 }
 
 /** Hash of a request-body JSON schema, used to detect changes across syncs. */
