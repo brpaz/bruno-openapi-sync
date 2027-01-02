@@ -1,19 +1,15 @@
-import type { Environment, Folder, HttpRequest } from "../collection/types.js";
+import type { Environment, Folder, HttpRequest, SyncStateOperationEntry } from "../collection/types.js";
 
 export interface PlanCreate {
   operationId: string;
   filePath: string;
   request: HttpRequest;
-  bodySchemaHash?: string;
-  generatedHash?: string;
 }
 
 export interface PlanUpdate {
   operationId: string;
   filePath: string;
   request: HttpRequest;
-  bodySchemaHash?: string;
-  generatedHash?: string;
 }
 
 export interface PlanMove {
@@ -43,20 +39,25 @@ export interface PlanEnvironment {
   environment: Environment;
 }
 
-/**
- * The full sync plan. Ticket 02 only ever populates `bootstrapCollection`, `folders`,
- * `creates`, and `environments` — `updates`/`moves`/`deletes`/`skips` are always empty
- * until tickets 03/06/05 land, but are typed now since the shape is already committed to
- * in the spec (see spec.md "Module layout").
- */
 export interface SyncPlan {
   bootstrapCollection: { name: string } | null;
   folders: PlanFolder[];
   creates: PlanCreate[];
+  /** Only the files whose content or location changes. */
   updates: PlanUpdate[];
   moves: PlanMove[];
   deletes: PlanDelete[];
   skips: PlanSkip[];
   warnings: string[];
   environments: PlanEnvironment[];
+  /** The whole sync state after applying: one entry per request that stays. */
+  state: Record<string, SyncStateOperationEntry>;
+  /** Whether what the state records about the spec or the file paths differs. */
+  stateChanged: boolean;
+}
+
+/** Whether applying the plan would change the collection. */
+export function hasChanges(plan: SyncPlan): boolean {
+  const changes = [plan.folders, plan.creates, plan.updates, plan.moves, plan.deletes, plan.environments];
+  return plan.stateChanged || plan.bootstrapCollection !== null || changes.some((list) => list.length > 0);
 }

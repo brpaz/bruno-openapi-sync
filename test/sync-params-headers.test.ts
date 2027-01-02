@@ -67,7 +67,7 @@ describe("sync — param/header per-entry diffing", () => {
 
     const request = await readYaml<HttpRequest>("pets", "List all pets.yml");
     expect(request.http?.params).toEqual([
-      { name: "limit", value: "", type: "query", description: "Max number of results" },
+      { name: "limit", value: "", type: "query", description: "Max number of results", disabled: true },
       { name: "sort", value: "", type: "query", description: "Sort order" },
     ]);
   });

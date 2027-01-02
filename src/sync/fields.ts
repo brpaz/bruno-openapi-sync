@@ -1,6 +1,19 @@
-import type { Operation, OperationParam, ResolvedSecurityScheme } from "../spec/operations.js";
+import {
+  entryKey,
+  type Operation,
+  type OperationParam,
+  type ResolvedSecurityScheme,
+} from "../spec/operations.js";
+import { hashRequest } from "../collection/hash.js";
 import { toBrunoUrl } from "../collection/naming.js";
-import { declaredExample, exampleFromSchema, propertiesOfSchema, toBodyText } from "./example-body.js";
+import {
+  declaredExample,
+  exampleFromSchema,
+  isPlainObject,
+  omitReadOnly,
+  propertiesOfSchema,
+  toBodyText,
+} from "./example-body.js";
 import { responseExamples } from "./response-examples.js";
 import type {
   Auth,
@@ -9,9 +22,12 @@ import type {
   HttpRequestExample,
   HttpRequestHeader,
   HttpRequestParam,
+  SyncStateOperationEntry,
 } from "../collection/types.js";
 
 export type SyncMode = "normal" | "overwrite";
+
+type PreviousState = Pick<SyncStateOperationEntry, "entries" | "examples" | "disabled">;
 
 /**
  * Encodes the generated/seeded/user-owned field rules from CONTEXT.md in one place so
@@ -23,20 +39,71 @@ export function reconcileRequest(
   existing: HttpRequest | null,
   mode: SyncMode,
   seq: number,
+  previous: PreviousState = {},
 ): HttpRequest {
-  return existing === null ? createRequest(op, seq) : updateRequest(op, existing, mode, seq);
+  return existing === null ? createRequest(op, seq) : updateRequest(op, existing, mode, seq, previous);
+}
+
+/** Keys of the params and headers the spec declares for an operation. */
+export function specEntryKeys(op: Operation): string[] {
+  return [...op.params, ...op.headers].map((p) => entryKey(p.location, p.name));
+}
+
+/**
+ * Of the entries in `request`, the optional ones that are disabled because sync made them
+ * so: added by this sync, or recorded at the last one and not enabled since.
+ */
+export function syncDisabledKeys(
+  op: Operation,
+  request: HttpRequest,
+  existing: HttpRequest | null,
+  mode: SyncMode,
+  previous: PreviousState,
+): string[] {
+  const existed = new Set(mode === "overwrite" ? [] : entryStates(existing).map(([key]) => key));
+  const recorded = new Set(previous.disabled);
+  const disabled = new Set(entryStates(request).flatMap(([key, off]) => (off ? [key] : [])));
+
+  return [...op.params, ...op.headers]
+    .filter((p) => !p.required)
+    .map((p) => entryKey(p.location, p.name))
+    .filter((key) => disabled.has(key) && (!existed.has(key) || recorded.has(key)));
+}
+
+/** Names of the required params and headers that `request` has disabled. */
+export function disabledRequired(op: Operation, request: HttpRequest): string[] {
+  const disabled = new Set(entryStates(request).flatMap(([key, off]) => (off ? [key] : [])));
+  return [...op.params, ...op.headers]
+    .filter((p) => p.required && disabled.has(entryKey(p.location, p.name)))
+    .map((p) => p.name);
+}
+
+function entryStates(request: HttpRequest | null): [string, boolean][] {
+  return [
+    ...(request?.http?.params ?? []).map((p): [string, boolean] => [entryKey(p.type, p.name), !!p.disabled]),
+    ...(request?.http?.headers ?? []).map((h): [string, boolean] => [
+      entryKey("header", h.name),
+      !!h.disabled,
+    ]),
+  ];
+}
+
+/** A deprecated operation is tagged, so Bruno can filter on it. */
+function requestTags(op: Operation): string[] {
+  return op.deprecated ? [...new Set([...op.tags, "deprecated"])] : op.tags;
 }
 
 function createRequest(op: Operation, seq: number): HttpRequest {
   const auth = seedAuth(op.securityScheme);
   const body = seedBody(op);
+  const tags = requestTags(op);
 
   const request: HttpRequest = {
     info: {
       name: op.summary?.trim() || op.operationId,
       type: "http",
       seq,
-      ...(op.tags.length > 0 ? { tags: op.tags } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
     },
     http: {
       method: op.method,
@@ -68,10 +135,17 @@ function createRequest(op: Operation, seq: number): HttpRequest {
  * `http.params`/`http.headers` are replaced wholesale instead of per-entry diffed — the
  * spec wins everywhere, unconditionally, including wiping a user-added header.
  */
-function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq: number): HttpRequest {
+function updateRequest(
+  op: Operation,
+  existing: HttpRequest,
+  mode: SyncMode,
+  seq: number,
+  previous: PreviousState,
+): HttpRequest {
   const info = { ...existing.info, name: op.summary?.trim() || op.operationId, type: "http" as const };
-  if (op.tags.length > 0) {
-    info.tags = op.tags;
+  const tags = requestTags(op);
+  if (tags.length > 0) {
+    info.tags = tags;
   } else {
     delete info.tags;
   }
@@ -80,11 +154,11 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
   const headers =
     mode === "overwrite"
       ? op.headers.map(toHeaderEntry)
-      : reconcileEntries(existing.http?.headers, op.headers, toHeaderEntry);
+      : reconcileEntries(existing.http?.headers, op.headers, toHeaderEntry, () => "header", previous);
   const params =
     mode === "overwrite"
       ? op.params.map(toParamEntry)
-      : reconcileEntries(existing.http?.params, op.params, toParamEntry);
+      : reconcileEntries(existing.http?.params, op.params, toParamEntry, (p) => p.type, previous);
 
   const http = { ...existing.http, method: op.method, url: toBrunoUrl(op.path) };
   if (headers.length > 0) http.headers = headers;
@@ -103,7 +177,9 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
   }
 
   const examples =
-    mode === "overwrite" ? responseExamples(op) : reconcileExamples(existing.examples, responseExamples(op));
+    mode === "overwrite"
+      ? responseExamples(op)
+      : reconcileExamples(existing.examples, responseExamples(op), new Set(previous.examples));
 
   const request: HttpRequest = { ...existing, info, http };
   if (examples.length > 0) request.examples = examples;
@@ -113,31 +189,48 @@ function updateRequest(op: Operation, existing: HttpRequest, mode: SyncMode, seq
 
 /**
  * Per-entry diff for `http.params`/`http.headers` (CONTEXT.md "Param/header entry"):
- * an existing entry whose name matches a spec param/header is regenerated in place,
- * keeping its value and any key the spec does not drive, such as `disabled`;
- * an existing entry with no spec match (user-added) is kept verbatim; a spec
- * param/header with no existing entry is appended.
+ * an existing entry the spec declares is regenerated in place, keeping its value and any
+ * key the spec does not drive, such as `disabled`; one the spec declared before and no
+ * longer does is removed; any other (user-added) is kept verbatim; a spec param/header
+ * with no existing entry is appended.
  */
-function reconcileEntries<T extends { name: string; value: string; description?: unknown }>(
+function reconcileEntries<
+  T extends { name: string; value: string; description?: unknown; disabled?: boolean },
+>(
   existingEntries: T[] | undefined,
   specEntries: OperationParam[],
   toEntry: (p: OperationParam) => T,
+  locationOf: (entry: T) => string,
+  previous: PreviousState,
 ): T[] {
-  const specByName = new Map(specEntries.map((p) => [p.name, p]));
-  const existingNames = new Set((existingEntries ?? []).map((e) => e.name));
+  const previousEntries = new Set(previous.entries);
+  const syncDisabled = new Set(previous.disabled);
+  const keyOf = (entry: T) => entryKey(locationOf(entry), entry.name);
+  const specByKey = new Map(specEntries.map((p) => [entryKey(p.location, p.name), p]));
+  const existingKeys = new Set((existingEntries ?? []).map(keyOf));
+  const seen = new Set<string>();
 
-  const result = (existingEntries ?? []).map((entry) => {
-    const specParam = specByName.get(entry.name);
-    if (!specParam) return entry;
+  const result = (existingEntries ?? []).flatMap((entry) => {
+    const key = keyOf(entry);
+    const specParam = specByKey.get(key);
+    if (!specParam) return previousEntries.has(key) ? [] : [entry];
 
-    const merged = { ...entry, ...toEntry(specParam), value: entry.value };
+    // Only an exact copy is dropped: a repeated query param with its own value is deliberate.
+    const copy = hashRequest(entry);
+    if (seen.has(copy)) return [];
+    seen.add(copy);
+
+    const generated = toEntry(specParam);
+    delete generated.disabled;
+    const merged = { ...entry, ...generated, value: entry.value };
+    if (specParam.required && syncDisabled.has(key)) delete merged.disabled;
     // The spec drives the description, so one it no longer has must not linger.
     if (!specParam.description) delete merged.description;
-    return merged;
+    return [merged];
   });
 
-  for (const specParam of specEntries) {
-    if (!existingNames.has(specParam.name)) {
+  for (const [key, specParam] of specByKey) {
+    if (!existingKeys.has(key)) {
       result.push(toEntry(specParam));
     }
   }
@@ -145,16 +238,24 @@ function reconcileEntries<T extends { name: string; value: string; description?:
   return result;
 }
 
-/** The spec owns the examples bearing its names. Any other was saved by the user. */
+/**
+ * The spec owns the examples bearing its names, including those it had at the last sync and
+ * no longer has. Any other was saved by the user.
+ */
 function reconcileExamples(
   existing: HttpRequestExample[] | undefined,
   generated: HttpRequestExample[],
+  previousNames: Set<string>,
 ): HttpRequestExample[] {
   const byName = new Map(generated.map((example) => [example.name, example]));
   const existingNames = new Set((existing ?? []).map((example) => example.name));
 
   return [
-    ...(existing ?? []).map((example) => byName.get(example.name) ?? example),
+    ...(existing ?? []).flatMap((example) => {
+      const replacement = byName.get(example.name);
+      if (replacement) return [replacement];
+      return previousNames.has(example.name ?? "") ? [] : [example];
+    }),
     ...generated.filter((example) => !existingNames.has(example.name)),
   ];
 }
@@ -165,6 +266,7 @@ function toParamEntry(param: Operation["params"][number]): HttpRequestParam {
     value: seedParamValue(param),
     type: param.location === "path" ? "path" : "query",
     ...(param.description ? { description: param.description } : {}),
+    ...disabledIfOptional(param),
   };
 }
 
@@ -173,7 +275,13 @@ function toHeaderEntry(param: Operation["params"][number]): HttpRequestHeader {
     name: param.name,
     value: seedParamValue(param),
     ...(param.description ? { description: param.description } : {}),
+    ...disabledIfOptional(param),
   };
+}
+
+/** An optional entry would otherwise be sent empty. A path param is always part of the URL. */
+function disabledIfOptional(param: OperationParam): { disabled?: true } {
+  return param.required || param.location === "path" ? {} : { disabled: true };
 }
 
 /** Only a declared value is used: a type placeholder would be sent as a real one. */
@@ -191,7 +299,8 @@ function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined 
     return {
       type: "apikey",
       key: scheme.paramName,
-      value: `{{${scheme.paramName}}}`,
+      // The name comes from the spec: `process.env.X` would read the user's environment.
+      value: `{{${scheme.paramName.replace(/[^\w-]/g, "_")}}}`,
       placement: scheme.location === "query" ? "query" : "header",
     };
   }
@@ -208,6 +317,7 @@ function seedAuth(scheme: ResolvedSecurityScheme | undefined): Auth | undefined 
   return undefined;
 }
 
+const TEXTUAL_TYPE = /^text\/|json|xml/i;
 const JSON_CONTENT_TYPE = /json/i;
 const URLENCODED_CONTENT_TYPE = /^application\/x-www-form-urlencoded/i;
 const MULTIPART_CONTENT_TYPE = /^multipart\/form-data/i;
@@ -220,10 +330,13 @@ function seedBody(op: Operation): HttpRequestBody | undefined {
   if (!schema && example === undefined) return undefined;
 
   if (JSON_CONTENT_TYPE.test(contentType)) {
-    return { type: "json", data: toBodyText(example === undefined ? exampleFromSchema(schema) : example) };
+    const data = example === undefined ? exampleFromSchema(schema) : omitReadOnly(example, schema);
+    return { type: "json", data: toBodyText(data) };
   }
 
-  const values = (example ?? declaredExample(schema) ?? {}) as Record<string, unknown>;
+  // A string or array example says nothing about the fields, so the schema decides.
+  const declared = [example, declaredExample(schema)].find(isPlainObject) ?? {};
+  const values = omitReadOnly(declared, schema) as Record<string, unknown>;
   const properties = propertiesOfSchema(schema);
   const fields = Object.keys({ ...properties, ...values }).map((name) => {
     const property = properties[name] ?? {};
@@ -267,7 +380,18 @@ function toFieldValue(example: unknown): string {
 
 /** OpenAPI 3.0 marks a file with `format: binary`, 3.1 with `contentMediaType`. */
 function isFileSchema(schema: unknown): boolean {
-  const s = schema as { type?: unknown; format?: unknown; contentMediaType?: unknown; items?: unknown };
-  if (s.type === "array") return isFileSchema(s.items ?? {});
-  return s.format === "binary" || s.contentMediaType === "application/octet-stream";
+  const s = schema as {
+    type?: unknown;
+    format?: unknown;
+    contentMediaType?: unknown;
+    contentEncoding?: unknown;
+    items?: unknown;
+  };
+  // 3.1 lists the types of a nullable schema.
+  if ([s.type].flat().includes("array")) return isFileSchema(s.items ?? {});
+  if (s.format === "binary") return true;
+  // Encoded or textual content is typed in as a string.
+  return (
+    typeof s.contentMediaType === "string" && !s.contentEncoding && !TEXTUAL_TYPE.test(s.contentMediaType)
+  );
 }

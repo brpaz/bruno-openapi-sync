@@ -1,37 +1,61 @@
 import path from "node:path";
 import type { Operation } from "../spec/operations.js";
 import type { OpenApiDocument } from "../spec/load.js";
-import type { ExistingFilesSnapshot, ExistingRequestFile } from "../collection/scan.js";
-import { folderNameForOperation, requestFileName, sanitizeFileName } from "../collection/naming.js";
-import { hashRequest, hashSchema } from "../collection/hash.js";
-import { reconcileRequest, type SyncMode } from "./fields.js";
+import type { CollectionIndex, ExistingFilesSnapshot } from "../collection/scan.js";
+import {
+  claimName,
+  folderNameForOperation,
+  requestFileName,
+  reservedFileNames,
+} from "../collection/naming.js";
+import { hashContent, hashRequest, hashSchema } from "../collection/hash.js";
+import type { HttpRequest, SyncStateOperationEntry } from "../collection/types.js";
+import {
+  disabledRequired,
+  reconcileRequest,
+  specEntryKeys,
+  syncDisabledKeys,
+  type SyncMode,
+} from "./fields.js";
+import { responseExamples } from "./response-examples.js";
+import { planEnvironments } from "./environments.js";
 import { isUnedited } from "./orphans.js";
 import type { SyncPlan } from "./plan.js";
 
 export interface BuildPlanInput {
   document: OpenApiDocument;
+  specPathOrUrl: string;
   operations: Operation[];
-  existingIndex: Map<string, ExistingRequestFile>;
+  existingIndex: CollectionIndex;
   existingFiles: ExistingFilesSnapshot;
   mode: SyncMode;
+  skipDeprecated: boolean;
   collectionHasOpencollectionYml: boolean;
   collectionHasEnvironments: boolean;
   collectionName: string;
 }
 
-/** Bruno does not read OpenAPI's `{name}` server variables, so each takes its default. */
-function serverUrl(server: NonNullable<OpenApiDocument["servers"]>[number]): string {
-  return server.url.replace(
-    /\{([^}]+)\}/g,
-    (placeholder, name: string) => server.variables?.[name]?.default ?? placeholder,
-  );
-}
-
-/** Normalizes `path.dirname()`'s "." for a root-level file to "" — matches the folder-key
+/** Normalizes `dirname()`'s "." for a root-level file to "" — matches the folder-key
  * convention used everywhere else (folderNameForOperation returns null at root). */
 function currentFolderKey(filePath: string): string {
-  const dir = path.dirname(filePath);
+  const dir = path.posix.dirname(filePath);
   return dir === "." ? "" : dir;
+}
+
+/** The state without its content hashes, which follow hand edits and so are not drift. */
+function trackedState(state: Record<string, SyncStateOperationEntry>) {
+  return Object.fromEntries(
+    Object.entries(state).map(([operationId, { filePath, bodySchemaHash, entries, examples }]) => [
+      operationId,
+      // Order says nothing: a spec may list the same entries differently.
+      {
+        filePath,
+        bodySchemaHash,
+        entries: [...(entries ?? [])].sort(),
+        examples: [...(examples ?? [])].sort(),
+      },
+    ]),
+  );
 }
 
 /**
@@ -44,10 +68,12 @@ function currentFolderKey(filePath: string): string {
 export function buildPlan(input: BuildPlanInput): SyncPlan {
   const {
     document,
+    specPathOrUrl,
     operations,
     existingIndex,
     existingFiles,
     mode,
+    skipDeprecated,
     collectionHasOpencollectionYml,
     collectionHasEnvironments,
     collectionName,
@@ -63,71 +89,92 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
     skips: [],
     warnings: [],
     environments: [],
+    state: {},
+    stateChanged: false,
   };
 
-  const folderSeqByName = new Map<string, number>();
+  /** Lowercased folder name -> the spelling on disk, so tags differing in case share one. */
+  const folderSpellings = new Map(
+    [...existingFiles.fileNamesByFolder.keys()].map((folder) => [folder.toLowerCase(), folder]),
+  );
+  const queuedFolders = new Set<string>();
   const usedNamesByFolder = new Map<string, Set<string>>();
-  let nextFolderSeq = 1;
-  let nextRequestSeq = 1;
+  let nextFolderSeq = existingFiles.maxFolderSeq + 1;
+  // Overwrite mode renumbers every request, so it starts over.
+  let nextRequestSeq = mode === "overwrite" ? 1 : existingFiles.maxRequestSeq + 1;
+
+  function folderFor(op: Operation): string {
+    const name = folderNameForOperation(op.tags) ?? "";
+    const spelling = folderSpellings.get(name.toLowerCase()) ?? name;
+    folderSpellings.set(name.toLowerCase(), spelling);
+    return spelling;
+  }
 
   /** Queues a folder.yml write only for a folder that doesn't already have one on disk —
    * an already-existing folder.yml is left untouched, same as an unmoved request file. */
-  function ensureFolder(folderName: string | null): void {
-    if (!folderName) return;
-    if (existingFiles.folderPaths.has(folderName)) return;
-    if (folderSeqByName.has(folderName)) return;
+  function ensureFolder(folderName: string): void {
+    if (!folderName || existingFiles.folderPaths.has(folderName) || queuedFolders.has(folderName)) return;
 
-    const seq = nextFolderSeq++;
-    folderSeqByName.set(folderName, seq);
-    plan.folders.push({ path: folderName, folder: { info: { name: folderName, type: "folder", seq } } });
+    queuedFolders.add(folderName);
+    const folder = { info: { name: folderName, type: "folder" as const, seq: nextFolderSeq++ } };
+    plan.folders.push({ path: folderName, folder });
   }
 
   function usedNamesFor(folderKey: string): Set<string> {
     const existing = usedNamesByFolder.get(folderKey);
     if (existing) return existing;
-    const seeded = new Set<string>(existingFiles.fileNamesByFolder.get(folderKey) ?? []);
+    const names = [
+      ...(existingFiles.fileNamesByFolder.get(folderKey) ?? []),
+      ...reservedFileNames(folderKey),
+    ];
+    const seeded = new Set(names.map((name) => name.toLowerCase()));
     usedNamesByFolder.set(folderKey, seeded);
     return seeded;
   }
 
+  function stateEntry(op: Operation, filePath: string, request: HttpRequest): SyncStateOperationEntry {
+    const bodySchemaHash = hashSchema(op.requestBodySchema);
+    return {
+      filePath,
+      ...(bodySchemaHash ? { bodySchemaHash } : {}),
+      contentHash: hashContent(request),
+      entries: specEntryKeys(op),
+      examples: responseExamples(op).map((example) => example.name ?? ""),
+    };
+  }
+
   for (const op of operations) {
-    const existingEntry = existingIndex.get(op.operationId);
-    const newBodySchemaHash = hashSchema(op.requestBodySchema);
+    const { operationId } = op;
+    const existingEntry = existingIndex.requests.get(operationId);
 
     if (existingEntry) {
-      if (
-        mode === "normal" &&
-        existingEntry.bodySchemaHash &&
-        newBodySchemaHash &&
-        existingEntry.bodySchemaHash !== newBodySchemaHash
-      ) {
+      const { renamedFrom, bodySchemaHash } = existingEntry;
+      if (renamedFrom) {
+        plan.warnings.push(`Followed renamed request ${renamedFrom} -> ${existingEntry.filePath}.`);
+      }
+      const newBodySchemaHash = hashSchema(op.requestBodySchema);
+      if (mode === "normal" && bodySchemaHash && newBodySchemaHash && bodySchemaHash !== newBodySchemaHash) {
         plan.warnings.push(
-          `Request body schema for "${op.operationId}" changed since last sync; ` +
+          `Request body schema for "${operationId}" changed since last sync; ` +
             `http.body at ${existingEntry.filePath} was left untouched (edit by hand or use --overwrite).`,
         );
       }
 
       const updateSeq = mode === "overwrite" ? nextRequestSeq++ : 0;
-      const request = reconcileRequest(op, existingEntry.request, mode, updateSeq);
-      const desiredFolderName = folderNameForOperation(op.tags);
-      const desiredFolderKey = desiredFolderName ?? "";
+      const request = reconcileRequest(op, existingEntry.request, mode, updateSeq, existingEntry);
+      const folderKey = folderFor(op);
 
       let filePath = existingEntry.filePath;
-      if (currentFolderKey(existingEntry.filePath) !== desiredFolderKey) {
-        ensureFolder(desiredFolderName);
+      const moved = currentFolderKey(filePath).toLowerCase() !== folderKey.toLowerCase();
+      if (moved) {
+        ensureFolder(folderKey);
 
-        const usedNames = usedNamesFor(desiredFolderKey);
-        const baseName = path.basename(existingEntry.filePath, ".yml");
-        let fileName: string;
-        if (usedNames.has(baseName)) {
-          fileName = requestFileName(op, usedNames); // destination already has that name — disambiguate
-        } else {
-          usedNames.add(baseName);
-          fileName = `${baseName}.yml`;
-        }
-        filePath = desiredFolderName ? path.join(desiredFolderName, fileName) : fileName;
+        const usedNames = usedNamesFor(folderKey);
+        const baseName = path.posix.basename(filePath, ".yml");
+        const fileName = claimName(baseName, usedNames) ? `${baseName}.yml` : requestFileName(op, usedNames); // destination already has that name — disambiguate
+        filePath = path.posix.join(folderKey, fileName);
 
-        plan.moves.push({ operationId: op.operationId, fromPath: existingEntry.filePath, toPath: filePath });
+        plan.moves.push({ operationId, fromPath: existingEntry.filePath, toPath: filePath });
       }
 
       // A file stays unedited if it was before this sync, or if it now equals a fresh one.
@@ -136,38 +183,46 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
         isUnedited(existingEntry) ||
         generatedHash === hashRequest(reconcileRequest(op, null, mode, request.info?.seq ?? 0));
 
-      plan.updates.push({
-        operationId: op.operationId,
-        filePath,
-        request,
-        ...(newBodySchemaHash ? { bodySchemaHash: newBodySchemaHash } : {}),
+      if (moved || generatedHash !== hashRequest(existingEntry.request)) {
+        plan.updates.push({ operationId, filePath, request });
+      }
+      for (const name of disabledRequired(op, request)) {
+        plan.warnings.push(`Required "${name}" is disabled in ${filePath}.`);
+      }
+      plan.state[operationId] = {
+        ...stateEntry(op, filePath, request),
+        disabled: syncDisabledKeys(op, request, existingEntry.request, mode, existingEntry),
         ...(unedited ? { generatedHash } : {}),
-      });
+      };
       continue;
     }
 
-    const folderName = folderNameForOperation(op.tags);
+    if (skipDeprecated && op.deprecated) continue;
+
+    const missingPath = existingIndex.missing.get(operationId);
+    if (missingPath) {
+      plan.warnings.push(`Request ${missingPath} is gone; creating "${operationId}" again.`);
+    }
+
+    const folderName = folderFor(op);
     ensureFolder(folderName);
 
-    const folderKey = folderName ?? "";
-    const usedNames = usedNamesFor(folderKey);
-
-    const fileName = requestFileName(op, usedNames);
-    const filePath = folderName ? path.join(folderName, fileName) : fileName;
+    const filePath = path.posix.join(folderName, requestFileName(op, usedNamesFor(folderName)));
 
     const request = reconcileRequest(op, null, mode, nextRequestSeq++);
-    plan.creates.push({
-      operationId: op.operationId,
-      filePath,
-      request,
-      ...(newBodySchemaHash ? { bodySchemaHash: newBodySchemaHash } : {}),
+    plan.creates.push({ operationId, filePath, request });
+    plan.state[operationId] = {
+      ...stateEntry(op, filePath, request),
+      disabled: syncDisabledKeys(op, request, null, mode, {}),
       generatedHash: hashRequest(request),
-    });
+    };
   }
 
   const specOperationIds = new Set(operations.map((op) => op.operationId));
-  for (const [operationId, existingEntry] of existingIndex) {
+  for (const [operationId, existingEntry] of existingIndex.requests) {
     if (specOperationIds.has(operationId)) continue;
+    // An entry pointing at a file another operation owns is stale: drop it, keep the file.
+    if (Object.values(plan.state).some((entry) => entry.filePath === existingEntry.filePath)) continue;
 
     const unedited = isUnedited(existingEntry);
     const reason = "edited since sync generated it, or synced by an older version";
@@ -176,6 +231,17 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
       plan.warnings.push(
         `Kept orphaned request at ${existingEntry.filePath} (operation "${operationId}" is no longer in the spec) — ${reason}.`,
       );
+      // Track where the file is now and what it holds, so a later rename is still followed.
+      const { filePath, request, bodySchemaHash, generatedHash, entries, examples, disabled } = existingEntry;
+      plan.state[operationId] = {
+        filePath,
+        bodySchemaHash,
+        generatedHash,
+        entries,
+        examples,
+        disabled,
+        contentHash: hashContent(request),
+      };
     } else {
       plan.deletes.push({ operationId, filePath: existingEntry.filePath });
       if (!unedited) {
@@ -186,15 +252,17 @@ export function buildPlan(input: BuildPlanInput): SyncPlan {
     }
   }
 
+  plan.stateChanged =
+    hashRequest(trackedState(plan.state)) !== hashRequest(trackedState(existingIndex.state));
+
   if (!collectionHasEnvironments || mode === "overwrite") {
-    const servers = document.servers ?? [];
-    servers.forEach((server, index) => {
-      const name = server.description?.trim() || `Environment ${index + 1}`;
-      plan.environments.push({
-        fileName: `${sanitizeFileName(name)}.yml`,
-        environment: { name, variables: [{ name: "baseUrl", value: serverUrl(server) }] },
-      });
-    });
+    const { environments, warnings } = planEnvironments(
+      document.servers ?? [],
+      specPathOrUrl,
+      existingFiles.environments,
+    );
+    plan.environments.push(...environments);
+    plan.warnings.push(...warnings);
   }
 
   return plan;

@@ -1,4 +1,4 @@
-import type { SyncPlan } from "../sync/plan.js";
+import { hasChanges, type SyncPlan } from "../sync/plan.js";
 
 /** Renders a SyncPlan to human-readable output — used for both `--dry-run` preview and
  * the summary printed after a real run. Covers every action type in the plan. */
@@ -29,6 +29,11 @@ export function renderPlan(plan: SyncPlan, options: { dryRun: boolean }): string
   }
   for (const env of plan.environments) {
     lines.push(`${verb} write environments/${env.fileName}`);
+  }
+
+  // Otherwise `--check` would fail with nothing listed.
+  if (plan.stateChanged && !hasChanges({ ...plan, stateChanged: false })) {
+    lines.push(`${verb} update .bruno-openapi-sync/state.yml`);
   }
 
   lines.push(

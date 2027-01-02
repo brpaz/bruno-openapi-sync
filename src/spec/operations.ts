@@ -46,6 +46,12 @@ export interface Operation {
   /** One entry per response and content type. */
   responses: OperationResponse[];
   securityScheme?: ResolvedSecurityScheme;
+  deprecated: boolean;
+}
+
+/** Identifies a param or header. Header names are case-insensitive. */
+export function entryKey(location: string, name: string): string {
+  return `${location}:${location === "header" ? name.toLowerCase() : name}`;
 }
 
 /**
@@ -83,7 +89,9 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
       locations.push(label);
       locationsByOperationId.set(op.operationId, locations);
 
-      const allParams = [...pathLevelParams, ...(op.parameters ?? [])] as OpenAPIV3.ParameterObject[];
+      // An operation param overrides the path-level one with the same location and name.
+      const declared = [...pathLevelParams, ...(op.parameters ?? [])] as OpenAPIV3.ParameterObject[];
+      const allParams = new Map(declared.map((p) => [entryKey(p.in, p.name), p])).values();
       const params: OperationParam[] = [];
       const headers: OperationParam[] = [];
       for (const param of allParams) {
@@ -106,9 +114,10 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         requestBodyContentType && content ? content[requestBodyContentType] : undefined;
       const requestBodySchema = requestBodyMediaType?.schema;
 
+      // YAML reads a key with no value as null, for a response or a media type.
       const responses = Object.entries(op.responses ?? {}).flatMap(([status, response]) =>
-        Object.entries((response as OpenAPIV3.ResponseObject).content ?? {}).map(
-          ([contentType, mediaType]) => ({ status, contentType, mediaType }),
+        Object.entries((response as OpenAPIV3.ResponseObject | null)?.content ?? {}).flatMap(
+          ([contentType, mediaType]) => (mediaType ? [{ status, contentType, mediaType }] : []),
         ),
       );
 
@@ -122,6 +131,7 @@ export function flattenOperations(doc: OpenApiDocument): Operation[] {
         params,
         headers,
         responses,
+        deprecated: Boolean(op.deprecated),
         ...(requestBodyContentType ? { requestBodyContentType } : {}),
         ...(requestBodySchema ? { requestBodySchema } : {}),
         ...(requestBodyMediaType ? { requestBodyMediaType } : {}),
